@@ -1,0 +1,62 @@
+{
+  "name": "figma-make-app",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "next dev",
+    "build": "payload build",
+    "start": "next start",
+    "format": "oxfmt",
+    "generate:importmap": "payload generate:importmap",
+    "generate:types": "payload generate:types",
+    "migrate": "payload migrate",
+    "migrate:create": "payload migrate:create",
+    "seed": "payload run src/seed.ts",
+    "sync": "payload run src/sync-cli.ts",
+    "sync:setup": "node scripts/setup-org-sync.mjs",
+    "verify:rls": "node scripts/verify-rls.mjs",
+    "payload": "payload"
+  },
+  "dependencies": {
+    "@payloadcms/db-postgres": "4.0.0-beta.12",
+    "@payloadcms/figma": "1.0.0-beta.6",
+    "@payloadcms/next": "4.0.0-beta.12",
+    "@payloadcms/plugin-cloud-storage": "4.0.0-beta.12",
+    "@payloadcms/plugin-mcp": "4.0.0-beta.12",
+    "@payloadcms/richtext-lexical": "4.0.0-beta.12",
+    "@payloadcms/translations": "4.0.0-beta.12",
+    "@payloadcms/ui": "4.0.0-beta.12",
+    "dotenv": "^16.4.7",
+    "graphql": "^16.8.1",
+    "html-react-parser": "^5.2.10",
+    "lucide-react": "^1.89.0",
+    "monaco-editor": "0.55.1",
+    "next": "16.4.6",
+    "payload": "4.0.0-beta.12",
+    "pdf-lib": "^1.17.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "recharts": "^3.11.3"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.0.0",
+    "@types/node": "24.12.3",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "oxfmt": "^0.73.0",
+    "postcss": "^8.5.0",
+    "tailwindcss": "^4.0.0",
+    "typescript": "6.0.3"
+  },
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1",
+    "pnpm": "^9 || ^10 || ^11"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "unrs-resolver"
+    ]
+  }
+}

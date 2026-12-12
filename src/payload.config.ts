@@ -1,0 +1,88 @@
+import path from 'path'
+import { postgresAdapter } from '@payloadcms/db-postgres'
+import { mcpPlugin } from '@payloadcms/plugin-mcp'
+import { lexicalEditor } from '@payloadcms/richtext-lexical'
+import { en as adminLanguage } from '@payloadcms/translations/languages/en'
+import { buildConfig } from 'payload'
+import { fileURLToPath } from 'url'
+import { ActivityLog } from './collections/ActivityLog'
+import { Admins } from './collections/Admins'
+import { AppSettings } from './collections/AppSettings'
+import { Customers } from './collections/Customers'
+import { Folders } from './collections/Folders'
+import { Media } from './collections/Media'
+import { Notifications } from './collections/Notifications'
+import { Organizations } from './collections/Organizations'
+import { Products } from './collections/Products'
+import { StaffMembers } from './collections/StaffMembers'
+import { SyncMappings } from './collections/SyncMappings'
+import { SyncStates } from './collections/SyncStates'
+import { Tags } from './collections/Tags'
+import { Transactions } from './collections/Transactions'
+import { Users } from './collections/Users'
+
+const filename = fileURLToPath(import.meta.url)
+const dirname = path.dirname(filename)
+
+const databaseUrl = process.env.DATABASE_URL || ''
+const isLocalDb =
+  databaseUrl.includes('localhost') || databaseUrl.includes('127.0.0.1')
+
+export default buildConfig({
+  secret: process.env.PAYLOAD_SECRET || 'development-only-placeholder-secret-replace-in-env',
+  editor: lexicalEditor(),
+  db: postgresAdapter({
+    pool: {
+      connectionString: databaseUrl,
+      max: 10,
+      ...(databaseUrl && !isLocalDb ? { ssl: { rejectUnauthorized: false } } : {}),
+    },
+    idType: 'uuid',
+    push: process.env.NODE_ENV !== 'production',
+    migrationDir: path.resolve(dirname, 'migrations'),
+  }),
+  admin: {
+    user: Admins.slug,
+    constrainWidth: true,
+    dashboard: {
+      widgets: [],
+      defaultLayout: [
+        { widgetSlug: 'activity', width: 'full' },
+        { widgetSlug: 'collections', width: 'full' },
+      ],
+    },
+    importMap: {
+      baseDir: path.resolve(dirname),
+    },
+  },
+  i18n: {
+    fallbackLanguage: 'en',
+    supportedLanguages: { en: adminLanguage },
+  },
+  collections: [
+    Admins,
+    Media,
+    Folders,
+    Tags,
+    Users,
+    Organizations,
+    Products,
+    Customers,
+    Transactions,
+    StaffMembers,
+    Notifications,
+    AppSettings,
+    ActivityLog,
+    SyncStates,
+    SyncMappings,
+  ],
+  typescript: {
+    outputFile: path.resolve(dirname, 'payload-types.ts'),
+  },
+  localization: {
+    locales: [{ code: 'en', label: 'English' }],
+    fallback: true,
+    defaultLocale: 'en',
+  },
+  plugins: [mcpPlugin({})],
+})
