@@ -4,7 +4,7 @@ export async function register() {
     process.env.NEXT_PHASE !== 'phase-production-build'
   ) {
     try {
-      const { startBackgroundSyncPoller } = await import('./lib/sync/poller')
+      const { startBackgroundSyncPoller } = await import('./backend/sync/poller')
       startBackgroundSyncPoller()
     } catch (err) {
       console.error('[krahila-sync] Failed to initialize background poller:', err)

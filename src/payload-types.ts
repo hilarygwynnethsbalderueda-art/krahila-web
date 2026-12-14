@@ -167,6 +167,7 @@ export interface Config {
     customers: Customer;
     transactions: Transaction;
     'staff-members': StaffMember;
+    suppliers: Supplier;
     notifications: Notification;
     'app-settings': AppSetting;
     'activity-log': ActivityLog;
@@ -190,6 +191,7 @@ export interface Config {
     customers: CustomersSelect<false> | CustomersSelect<true>;
     transactions: TransactionsSelect<false> | TransactionsSelect<true>;
     'staff-members': StaffMembersSelect<false> | StaffMembersSelect<true>;
+    suppliers: SuppliersSelect<false> | SuppliersSelect<true>;
     notifications: NotificationsSelect<false> | NotificationsSelect<true>;
     'app-settings': AppSettingsSelect<false> | AppSettingsSelect<true>;
     'activity-log': ActivityLogSelect<false> | ActivityLogSelect<true>;
@@ -707,6 +709,42 @@ export interface StaffMember {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "suppliers".
+ */
+export interface Supplier {
+  id: string;
+  organization: string | Organization;
+  name: string;
+  contactName?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  address?: string | null;
+  notes?: string | null;
+  status: 'active' | 'inactive';
+  isDefault?: boolean | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: string | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: string | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: string | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: string | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "notifications".
  */
 export interface Notification {
@@ -755,6 +793,7 @@ export interface AppSetting {
     phone?: string | null;
     title?: string | null;
     company?: string | null;
+    avatar?: string | null;
   };
   notifications?: {
     lowStock?: boolean | null;
@@ -839,6 +878,7 @@ export interface SyncState {
     customers?: number | null;
     transactions?: number | null;
     staffMembers?: number | null;
+    suppliers?: number | null;
   };
   createdBy?:
     | ({
@@ -868,7 +908,7 @@ export interface SyncState {
 export interface SyncMapping {
   id: string;
   orgSlug: string;
-  collectionSlug: 'organizations' | 'products' | 'customers' | 'transactions' | 'staff-members';
+  collectionSlug: 'organizations' | 'products' | 'customers' | 'transactions' | 'staff-members' | 'suppliers';
   remoteId: string;
   centralId: string;
   remoteUpdatedAt?: string | null;
@@ -957,6 +997,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'staff-members';
         value: string | StaffMember;
+      } | null)
+    | ({
+        relationTo: 'suppliers';
+        value: string | Supplier;
       } | null)
     | ({
         relationTo: 'notifications';
@@ -1328,6 +1372,25 @@ export interface StaffMembersSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "suppliers_select".
+ */
+export interface SuppliersSelect<T extends boolean = true> {
+  organization?: T;
+  name?: T;
+  contactName?: T;
+  email?: T;
+  phone?: T;
+  address?: T;
+  notes?: T;
+  status?: T;
+  isDefault?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "notifications_select".
  */
 export interface NotificationsSelect<T extends boolean = true> {
@@ -1362,6 +1425,7 @@ export interface AppSettingsSelect<T extends boolean = true> {
         phone?: T;
         title?: T;
         company?: T;
+        avatar?: T;
       };
   notifications?:
     | T
@@ -1418,6 +1482,7 @@ export interface SyncStatesSelect<T extends boolean = true> {
         customers?: T;
         transactions?: T;
         staffMembers?: T;
+        suppliers?: T;
       };
   createdBy?: T;
   updatedBy?: T;
@@ -1534,6 +1599,7 @@ export interface CollectionQueryWidget {
       | 'customers'
       | 'transactions'
       | 'staff-members'
+      | 'suppliers'
       | 'notifications'
       | 'app-settings'
       | 'activity-log'
@@ -1572,6 +1638,7 @@ export interface ActivityWidget {
           | 'customers'
           | 'transactions'
           | 'staff-members'
+          | 'suppliers'
           | 'notifications'
           | 'app-settings'
           | 'activity-log'

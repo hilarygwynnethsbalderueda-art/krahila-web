@@ -1,11 +1,11 @@
 import React from "react"
 import type { Metadata } from "next"
 import Script from "next/script"
-import { BodyCustomCode, renderHeadCustomCode } from "@/lib/make-custom-code"
+import { BodyCustomCode, renderHeadCustomCode } from "@frontend/lib/make-custom-code"
 import {
   makeSiteSettings,
   sanitizeHtmlAttribute,
-} from "@/lib/make-site-settings"
+} from "@backend/lib/make-site-settings"
 import "./styles.css"
 
 const defaultTitle = "figma-make-app"
@@ -53,12 +53,20 @@ export default function RootLayout({
   const customScripts = makeSiteSettings.customScripts
 
   return (
-    <html lang={language}>
+    <html lang={language} suppressHydrationWarning>
       <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{if(localStorage.getItem('krahila.theme')==='dark'){document.documentElement.dataset.theme='dark';}}catch(e){}})();`,
+          }}
+        />
         {renderHeadCustomCode(customScripts?.headStart, "head-start")}
         {renderHeadCustomCode(customScripts?.headEnd, "head-end")}
       </head>
-      <body className="min-h-screen bg-white text-zinc-950 antialiased">
+      <body
+        className="min-h-screen antialiased"
+        style={{ backgroundColor: "var(--krahila-canvas)", color: "var(--krahila-ink)" }}
+      >
         <BodyCustomCode html={customScripts?.bodyStart} />
         {addBypassLinks && (
           <a className="figma-bypass-link" href="#root">

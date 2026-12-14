@@ -1,4 +1,4 @@
-import { appAuth, AuthConfigurationError } from '@/lib/app-auth'
+import { appAuth, AuthConfigurationError } from '@backend/lib/app-auth'
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const json = (data: { error?: string; email?: string }, status = 200) =>

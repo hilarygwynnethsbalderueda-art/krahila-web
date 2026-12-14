@@ -1,4 +1,4 @@
-import { handleOrgWebhookRequest } from '@/lib/sync/webhook-http'
+import { handleOrgWebhookRequest } from '@backend/sync/webhook-http'
 
 export const dynamic = 'force-dynamic'
 

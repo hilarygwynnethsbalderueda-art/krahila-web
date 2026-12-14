@@ -4,7 +4,7 @@ import {
   syncAllOrganizations,
   syncOrganization,
   verifySyncRequestAuth,
-} from '@/lib/sync'
+} from '@backend/sync'
 
 export const dynamic = 'force-dynamic'
 

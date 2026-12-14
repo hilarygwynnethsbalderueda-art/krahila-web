@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server'
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
-import { appAuth } from '@/lib/app-auth'
-import { getReports, getSettings, listOrganizations } from '@/lib/data'
-import { formatCurrencyExact, formatDateInTimezone } from '@/lib/format'
-import type { ReportPeriod } from '@/types'
+import { appAuth } from '@backend/lib/app-auth'
+import { getReports, getSettings, listOrganizations } from '@backend/data'
+import { formatCurrencyExact, formatDateInTimezone } from '@shared/format'
+import type { ReportPeriod } from '@shared/types'
 
-const ALLOWED_PERIODS: ReportPeriod[] = ['1m', '3m', '6m', '1y', 'all']
+const ALLOWED_PERIODS: ReportPeriod[] = ['1m', '3m', '6m', '1y', '2025', '2024', 'all']
 
 function csvCell(value: string | number): string {
   let str = String(value ?? '')
@@ -32,7 +32,7 @@ function buildCsv(
     ['Generated', generatedAt],
     [],
     ['KPI', 'Value'],
-    ['Total Revenue', fmtMoney(summary.totalRevenue)],
+    ['Total Sales', fmtMoney(summary.totalSales)],
     ['Completed Orders', String(summary.completedOrders)],
     ['Pending Orders', String(summary.pendingOrders)],
     ['Average Order Value', fmtMoney(summary.avgOrderValue)],
@@ -42,11 +42,11 @@ function buildCsv(
     ['Active Products', String(summary.activeProducts)],
     ['Refund Rate', `${summary.refundRate}%`],
     [],
-    ['Monthly Revenue', 'Month Key', 'Revenue'],
-    ...summary.monthlySeries.map((m) => [m.month, m.monthKey, fmtMoney(m.revenue)]),
+    ['Monthly Sales', 'Month Key', 'Sales'],
+    ...summary.monthlySeries.map((m) => [m.month, m.monthKey, fmtMoney(m.sales)]),
     [],
-    ['Top Products', 'SKU', 'Units Sold', 'Est. Revenue'],
-    ...summary.topProducts.map((p) => [p.name, p.sku, String(p.sales), fmtMoney(p.revenue)]),
+    ['Top Products', 'SKU', 'Units Sold', 'Est. Sales'],
+    ...summary.topProducts.map((p) => [p.name, p.sku, String(p.sales), fmtMoney(p.salesAmount)]),
     [],
     ['Order Status', 'Count', 'Share'],
     ...summary.statusDistribution.map((s) => [s.status, String(s.count), `${s.pct}%`]),
@@ -114,7 +114,7 @@ async function buildPdf(
   drawText('Key Performance Indicators', margin, y, 12, true, ink)
   y -= 16
   const kpis: Array<[string, string]> = [
-    ['Total Revenue', fmtMoney(summary.totalRevenue)],
+    ['Total Sales', fmtMoney(summary.totalSales)],
     ['Completed Orders', String(summary.completedOrders)],
     ['Average Order Value', fmtMoney(summary.avgOrderValue)],
     ['Customers (Active)', `${summary.uniqueCustomers} (${summary.activeCustomers})`],
@@ -136,26 +136,26 @@ async function buildPdf(
   }
 
   y -= 10
-  // Monthly Revenue Table
+  // Monthly Sales Table
   ensureSpace(40)
-  drawText('Monthly Revenue Breakdown', margin, y, 12, true, ink)
+  drawText('Monthly Sales Breakdown', margin, y, 12, true, ink)
   y -= 16
   drawText('Month', margin, y, 9, true, muted)
   drawText('Period Key', margin + 120, y, 9, true, muted)
-  drawText('Revenue', margin + 260, y, 9, true, muted)
+  drawText('Sales', margin + 260, y, 9, true, muted)
   y -= 8
   page.drawLine({ start: { x: margin, y }, end: { x: width - margin, y }, thickness: 0.7, color: line })
   y -= 14
 
   if (summary.monthlySeries.length === 0) {
-    drawText('No monthly revenue records in this period.', margin, y, 9, false, muted)
+    drawText('No monthly sales records in this period.', margin, y, 9, false, muted)
     y -= 16
   } else {
     for (const row of summary.monthlySeries) {
       ensureSpace(18)
       drawText(row.month, margin, y, 9, false, ink)
       drawText(row.monthKey, margin + 120, y, 9, false, muted)
-      drawText(fmtMoney(row.revenue), margin + 260, y, 9, true, ink)
+      drawText(fmtMoney(row.sales), margin + 260, y, 9, true, ink)
       y -= 15
     }
   }
@@ -168,7 +168,7 @@ async function buildPdf(
   drawText('Product', margin, y, 9, true, muted)
   drawText('SKU', margin + 210, y, 9, true, muted)
   drawText('Sold', margin + 330, y, 9, true, muted)
-  drawText('Est. Revenue', margin + 400, y, 9, true, muted)
+  drawText('Est. Sales', margin + 400, y, 9, true, muted)
   y -= 8
   page.drawLine({ start: { x: margin, y }, end: { x: width - margin, y }, thickness: 0.7, color: line })
   y -= 14
@@ -182,7 +182,7 @@ async function buildPdf(
       drawText(p.name.slice(0, 34), margin, y, 9, false, ink)
       drawText(p.sku, margin + 210, y, 9, false, muted)
       drawText(String(p.sales), margin + 330, y, 9, false, ink)
-      drawText(fmtMoney(p.revenue), margin + 400, y, 9, true, ink)
+      drawText(fmtMoney(p.salesAmount), margin + 400, y, 9, true, ink)
       y -= 15
     }
   }

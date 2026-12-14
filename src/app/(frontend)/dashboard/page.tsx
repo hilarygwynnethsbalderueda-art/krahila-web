@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation'
-import App from '@/App'
-import { appAuth } from '@/lib/app-auth'
-import { getDashboardData } from '@/lib/data'
+import App from '@frontend/App'
+import { appAuth } from '@backend/lib/app-auth'
+import { getDashboardData } from '@backend/data'
 
 export const dynamic = 'force-dynamic'
 
@@ -9,6 +9,6 @@ export default async function DashboardPage() {
   const user = await appAuth.currentUser()
   if (!user) redirect('/')
 
-  const initialData = await getDashboardData()
-  return <App initialData={initialData} />
+  const initialData = await getDashboardData(user)
+  return <App initialData={initialData} userEmail={user.email} />
 }

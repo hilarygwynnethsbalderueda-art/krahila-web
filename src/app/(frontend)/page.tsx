@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation'
-import Login from '@/components/Login'
-import { appAuth } from '@/lib/app-auth'
+import Login from '@frontend/components/Login'
+import { appAuth } from '@backend/lib/app-auth'
 
 export const dynamic = 'force-dynamic'
 

@@ -5,21 +5,22 @@ import { lexicalEditor } from '@payloadcms/richtext-lexical'
 import { en as adminLanguage } from '@payloadcms/translations/languages/en'
 import { buildConfig } from 'payload'
 import { fileURLToPath } from 'url'
-import { ActivityLog } from './collections/ActivityLog'
-import { Admins } from './collections/Admins'
-import { AppSettings } from './collections/AppSettings'
-import { Customers } from './collections/Customers'
-import { Folders } from './collections/Folders'
-import { Media } from './collections/Media'
-import { Notifications } from './collections/Notifications'
-import { Organizations } from './collections/Organizations'
-import { Products } from './collections/Products'
-import { StaffMembers } from './collections/StaffMembers'
-import { SyncMappings } from './collections/SyncMappings'
-import { SyncStates } from './collections/SyncStates'
-import { Tags } from './collections/Tags'
-import { Transactions } from './collections/Transactions'
-import { Users } from './collections/Users'
+import { ActivityLog } from './backend/collections/ActivityLog'
+import { Admins } from './backend/collections/Admins'
+import { AppSettings } from './backend/collections/AppSettings'
+import { Customers } from './backend/collections/Customers'
+import { Folders } from './backend/collections/Folders'
+import { Media } from './backend/collections/Media'
+import { Notifications } from './backend/collections/Notifications'
+import { Organizations } from './backend/collections/Organizations'
+import { Products } from './backend/collections/Products'
+import { StaffMembers } from './backend/collections/StaffMembers'
+import { Suppliers } from './backend/collections/Suppliers'
+import { SyncMappings } from './backend/collections/SyncMappings'
+import { SyncStates } from './backend/collections/SyncStates'
+import { Tags } from './backend/collections/Tags'
+import { Transactions } from './backend/collections/Transactions'
+import { Users } from './backend/collections/Users'
 
 const filename = fileURLToPath(import.meta.url)
 const dirname = path.dirname(filename)
@@ -34,12 +35,15 @@ export default buildConfig({
   db: postgresAdapter({
     pool: {
       connectionString: databaseUrl,
-      max: 10,
+      max: 5,
+      idleTimeoutMillis: 20_000,
+      connectionTimeoutMillis: 20_000,
+      allowExitOnIdle: true,
       ...(databaseUrl && !isLocalDb ? { ssl: { rejectUnauthorized: false } } : {}),
     },
     idType: 'uuid',
     push: process.env.NODE_ENV !== 'production',
-    migrationDir: path.resolve(dirname, 'migrations'),
+    migrationDir: path.resolve(dirname, 'backend/migrations'),
   }),
   admin: {
     user: Admins.slug,
@@ -70,6 +74,7 @@ export default buildConfig({
     Customers,
     Transactions,
     StaffMembers,
+    Suppliers,
     Notifications,
     AppSettings,
     ActivityLog,

@@ -58,7 +58,9 @@ DECLARE
     'transactions',
     'transactions_items',
     'staff',
-    'staff_members'
+    'staff_members',
+    'suppliers',
+    'supplier_products'
   ];
 BEGIN
   FOREACH tbl IN ARRAY synced_tables

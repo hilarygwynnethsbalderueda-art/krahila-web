@@ -5,7 +5,6 @@ dist/
 build/
 .cache/
 .env*
-!.env.example
 next-env.d.ts
 *.tsbuildinfo
 *-debug.log*
@@ -22,3 +21,5 @@ logs/
 # beside it.
 /.plugins/
 /.opencode-skills/
+*.zip
+New folder/

@@ -5,7 +5,7 @@ React 19 + Next.js 16 (App Router) + Payload CMS 4 + Supabase PostgreSQL (`@payl
 ## Architecture & Database
 - **Database:** Supabase PostgreSQL via `@payloadcms/db-postgres` configured in `src/payload.config.ts` using Payload's `buildConfig()`.
 - **Connection string:** Use Supabase **Session pooler** (port `5432`, `*.pooler.supabase.com`) or direct IPv6 connection (`5432`). Do **not** use Transaction pooler (`6543`) because Payload uses DB transactions and prepared statements.
-- **Migrations:** Auto-push only in development (`push: process.env.NODE_ENV !== 'production'`). Production uses `pnpm migrate` (`payload migrate`) with committed migrations in `src/migrations/`.
+- **Migrations:** Auto-push only in development (`push: process.env.NODE_ENV !== 'production'`). Production uses `pnpm migrate` (`payload migrate`) with committed migrations in `src/backend/migrations/`.
 - **RLS Lockdown:** All Payload-managed tables in `public` have Row Level Security enabled with no permissive `anon`/`authenticated` PostgREST policies so public anon keys cannot read or write tables.
 
 ## Payload Data Integrity & Auth
@@ -18,12 +18,11 @@ React 19 + Next.js 16 (App Router) + Payload CMS 4 + Supabase PostgreSQL (`@payl
 - Never log passwords, session tokens, or secret environment variables. Never prefix secrets with `NEXT_PUBLIC_`.
 
 ## Project Structure
-- `src/app/(frontend)/` — Application pages, Server Actions (`actions/`), auth route (`auth/`), report export route (`report-export/`).
+- `src/frontend/` — Client UI (`App.tsx`, `components/`, `styles/krahila.css`, browser helpers in `lib/`).
+- `src/backend/` — Server-only code: Payload `collections/`, Server Actions (`actions/`), query & aggregation layer (`data/`), multi-org sync engine (`sync/`), auth/access/hooks helpers (`lib/`), `migrations/`, and CLI `scripts/` (`seed.ts`, `sync-cli.ts`).
+- `src/shared/` — Shared TypeScript types (`types/`) and pure domain/formatting helpers (`krahila-domain.ts`, `format.ts`) used by both frontend and backend.
+- `src/app/(frontend)/` — Next.js App Router pages, auth route (`auth/`), sync API routes (`api/sync/`), and report export route (`report-export/`).
 - `src/app/(payload)/` — Payload CMS admin panel and API routes (do not manually edit).
-- `src/collections/` — Payload collection definitions.
-- `src/lib/data/` — Server-only Payload query & aggregation layer.
-- `src/migrations/` — Payload Postgres migrations (including RLS lockdown).
-- `src/seed.ts` — Idempotent seed script (`pnpm seed`).
 
 <!-- BEGIN:nextjs-agent-rules -->
 

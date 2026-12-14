@@ -12,8 +12,8 @@
     "generate:types": "payload generate:types",
     "migrate": "payload migrate",
     "migrate:create": "payload migrate:create",
-    "seed": "payload run src/seed.ts",
-    "sync": "payload run src/sync-cli.ts",
+    "seed": "payload run src/backend/scripts/seed.ts",
+    "sync": "payload run src/backend/scripts/sync-cli.ts",
     "sync:setup": "node scripts/setup-org-sync.mjs",
     "verify:rls": "node scripts/verify-rls.mjs",
     "payload": "payload"
