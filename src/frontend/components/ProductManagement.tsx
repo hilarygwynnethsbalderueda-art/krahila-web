@@ -221,7 +221,6 @@ export default function ProductManagement({
             <option value="active">Active</option>
             <option value="low_stock">Low Stock</option>
             <option value="out_of_stock">Out of Stock</option>
-            <option value="discontinued">Discontinued</option>
           </select>
           <select
             value={filterCat}

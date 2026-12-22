@@ -342,7 +342,6 @@ export default function AddEditProduct({
               }}
             >
               <option value="active">Active (auto-derived from stock)</option>
-              <option value="discontinued">Discontinued</option>
             </select>
           </div>
           {renderInput('SKU', 'sku', 'e.g. KRC-LIP-001', 'text', true)}

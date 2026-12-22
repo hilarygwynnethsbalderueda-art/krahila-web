@@ -312,7 +312,6 @@ export default function InventoryManagement({
           <option value="active">In Stock</option>
           <option value="low_stock">Low Stock</option>
           <option value="out_of_stock">Out of Stock</option>
-          <option value="discontinued">Discontinued</option>
         </select>
         <select
           value={sortBy}
