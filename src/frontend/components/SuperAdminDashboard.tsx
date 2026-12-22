@@ -542,23 +542,6 @@ export default function SuperAdminDashboard({
           </div>
         </div>
 
-        <nav className="hidden md:flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => {
-              setView('overview')
-              window.scrollTo({ top: 0, behavior: 'smooth' })
-            }}
-            className="px-3 py-1.5 rounded-lg text-xs font-medium transition-all"
-            style={{
-              color: 'var(--krahila-ink)',
-              background: 'rgba(23,32,51,0.06)',
-            }}
-          >
-            Dashboard
-          </button>
-        </nav>
-
         <div className="flex items-center gap-3">
           <div className="relative" ref={notifRef}>
             <button
