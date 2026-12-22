@@ -33,12 +33,17 @@ export function isHistoricalRollup(tx: Transaction): boolean {
 }
 
 export function getLatestDataDate(transactions: Transaction[]): Date {
-  let maxDateStr = ''
+  const todayIso = new Date().toISOString().slice(0, 10)
+  let maxCompleted = ''
+  let maxAny = ''
   for (const tx of transactions) {
-    if (tx.date && tx.date > maxDateStr) maxDateStr = tx.date
+    if (!tx.date || tx.date > todayIso) continue
+    if (tx.date > maxAny) maxAny = tx.date
+    if (tx.status === 'completed' && tx.date > maxCompleted) maxCompleted = tx.date
   }
-  if (!maxDateStr) return new Date()
-  const parsed = new Date(`${maxDateStr}T12:00:00Z`)
+  const best = maxCompleted || maxAny
+  if (!best) return new Date()
+  const parsed = new Date(`${best}T12:00:00Z`)
   return Number.isNaN(parsed.getTime()) ? new Date() : parsed
 }
 
@@ -66,8 +71,10 @@ export function filterTransactionsByPeriod(
   const monthsBack = period === '1m' ? 0 : period === '3m' ? 2 : period === '6m' ? 5 : 11
 
   const startDate = new Date(Date.UTC(refYear, refMonth - monthsBack, 1))
+  const endDate = new Date(Date.UTC(refYear, refMonth + 1, 0))
   const startIso = startDate.toISOString().slice(0, 10)
-  return transactions.filter((t) => t.date >= startIso)
+  const endIso = endDate.toISOString().slice(0, 10)
+  return transactions.filter((t) => t.date >= startIso && t.date <= endIso)
 }
 
 export function filterCustomersByPeriod(
@@ -97,11 +104,13 @@ export function filterCustomersByPeriod(
   const refMonth = referenceDate.getUTCMonth()
   const monthsBack = period === '1m' ? 0 : period === '3m' ? 2 : period === '6m' ? 5 : 11
   const startDate = new Date(Date.UTC(refYear, refMonth - monthsBack, 1))
+  const endDate = new Date(Date.UTC(refYear, refMonth + 1, 0))
   const startIso = startDate.toISOString().slice(0, 10)
+  const endIso = endDate.toISOString().slice(0, 10)
 
   return customers.filter((c) => {
     const joined = (c.joinedAt || '').slice(0, 10)
-    return (joined !== '' && joined >= startIso) || activeCustomerIds.has(c.id)
+    return (joined !== '' && joined >= startIso && joined <= endIso) || activeCustomerIds.has(c.id)
   })
 }
 
