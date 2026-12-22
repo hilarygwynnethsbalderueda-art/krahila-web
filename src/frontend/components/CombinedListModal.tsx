@@ -1,15 +1,25 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { Package, Search, Users, X } from 'lucide-react'
-import type { Customer, OrgConfig, OrgId, OrgSection, Product } from '@shared/types'
+import { CheckCircle2, Package, Search, UserCheck, Users, X } from 'lucide-react'
+import type {
+  Customer,
+  OrgConfig,
+  OrgId,
+  OrgSection,
+  Product,
+  StaffUser,
+  Transaction,
+} from '@shared/types'
 
-type Kind = 'customers' | 'products'
+export type CombinedListKind = 'customers' | 'products' | 'staff' | 'orders'
 
 interface Props {
-  kind: Kind
+  kind: CombinedListKind
   customers: Customer[]
   products: Product[]
+  staff: StaffUser[]
+  orders: Transaction[]
   organizations: OrgConfig[]
   periodLabel?: string
   fmt: (n: number) => string
@@ -27,6 +37,8 @@ export default function CombinedListModal({
   kind,
   customers,
   products,
+  staff,
+  orders,
   organizations,
   periodLabel,
   fmt,
@@ -82,10 +94,74 @@ export default function CombinedListModal({
       .sort((a, b) => a.name.localeCompare(b.name))
   }, [kind, products, orgFilter, q])
 
-  const total = kind === 'customers' ? customers.length : products.length
-  const shown = kind === 'customers' ? filteredCustomers.length : filteredProducts.length
-  const Icon = kind === 'customers' ? Users : Package
-  const accent = kind === 'customers' ? '#A8375B' : '#3656AC'
+  const filteredStaff = useMemo(() => {
+    if (kind !== 'staff') return []
+    return staff
+      .filter((s) => orgFilter === 'all' || s.org === orgFilter || s.org === 'all')
+      .filter(
+        (s) =>
+          !q ||
+          s.name.toLowerCase().includes(q) ||
+          s.email.toLowerCase().includes(q) ||
+          s.role.toLowerCase().includes(q),
+      )
+      .sort((a, b) => a.name.localeCompare(b.name))
+  }, [kind, staff, orgFilter, q])
+
+  const filteredOrders = useMemo(() => {
+    if (kind !== 'orders') return []
+    return orders
+      .filter((o) => orgFilter === 'all' || o.org === orgFilter)
+      .filter(
+        (o) =>
+          !q ||
+          o.orderNumber.toLowerCase().includes(q) ||
+          o.customerName.toLowerCase().includes(q) ||
+          o.paymentMethod.toLowerCase().includes(q),
+      )
+      .sort((a, b) => b.date.localeCompare(a.date))
+  }, [kind, orders, orgFilter, q])
+
+  const meta = {
+    customers: {
+      title: 'All Customers',
+      placeholder: 'Search name, email, city…',
+      total: customers.length,
+      shown: filteredCustomers.length,
+      icon: Users,
+      accent: '#A8375B',
+      showPeriod: true,
+    },
+    products: {
+      title: 'All Products',
+      placeholder: 'Search name, SKU, category…',
+      total: products.length,
+      shown: filteredProducts.length,
+      icon: Package,
+      accent: '#3656AC',
+      showPeriod: false,
+    },
+    staff: {
+      title: 'All Staff',
+      placeholder: 'Search name, email, role…',
+      total: staff.length,
+      shown: filteredStaff.length,
+      icon: UserCheck,
+      accent: '#0F766E',
+      showPeriod: false,
+    },
+    orders: {
+      title: 'Completed Orders',
+      placeholder: 'Search order #, customer, payment…',
+      total: orders.length,
+      shown: filteredOrders.length,
+      icon: CheckCircle2,
+      accent: '#14743D',
+      showPeriod: true,
+    },
+  }[kind]
+
+  const { total, shown, icon: Icon, accent } = meta
 
   const orgCell = (orgId: OrgId) => {
     const org = orgById.get(orgId)
@@ -111,7 +187,7 @@ export default function CombinedListModal({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={kind === 'customers' ? 'All customers' : 'All products'}
+        aria-label={meta.title}
         className="w-full max-w-5xl max-h-[85vh] flex flex-col rounded-2xl shadow-2xl overflow-hidden"
         style={{ background: 'var(--krahila-panel)', border: '1px solid rgba(23,32,51,0.08)' }}
       >
@@ -128,11 +204,11 @@ export default function CombinedListModal({
           </div>
           <div className="mr-auto">
             <h2 className="font-semibold text-sm" style={{ color: 'var(--krahila-ink)' }}>
-              {kind === 'customers' ? 'All Customers' : 'All Products'}
+              {meta.title}
             </h2>
             <p className="text-xs" style={{ color: 'var(--krahila-muted)' }}>
               Combined across {organizations.length} organizations
-              {kind === 'customers' && periodLabel ? ` · ${periodLabel}` : ''} · {shown} of {total}
+              {meta.showPeriod && periodLabel ? ` · ${periodLabel}` : ''} · {shown} of {total}
             </p>
           </div>
           <div
@@ -144,7 +220,7 @@ export default function CombinedListModal({
               autoFocus
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={kind === 'customers' ? 'Search name, email, city…' : 'Search name, SKU, category…'}
+              placeholder={meta.placeholder}
               className="bg-transparent outline-none text-xs w-48"
               style={{ color: 'var(--krahila-ink)' }}
             />
@@ -199,7 +275,7 @@ export default function CombinedListModal({
                     <th className={`${thClass} text-right`}>Orders</th>
                     <th className={`${thClass} text-right`}>Total Spent</th>
                   </tr>
-                ) : (
+                ) : kind === 'products' ? (
                   <tr>
                     <th className={thClass}>Product</th>
                     <th className={thClass}>Organization</th>
@@ -209,6 +285,23 @@ export default function CombinedListModal({
                     <th className={`${thClass} text-right`}>Stock</th>
                     <th className={`${thClass} text-right`}>Sold</th>
                     <th className={thClass}>Status</th>
+                  </tr>
+                ) : kind === 'staff' ? (
+                  <tr>
+                    <th className={thClass}>Name</th>
+                    <th className={thClass}>Organization</th>
+                    <th className={thClass}>Role</th>
+                    <th className={thClass}>Email</th>
+                    <th className={thClass}>Status</th>
+                  </tr>
+                ) : (
+                  <tr>
+                    <th className={thClass}>Order #</th>
+                    <th className={thClass}>Customer</th>
+                    <th className={thClass}>Organization</th>
+                    <th className={thClass}>Payment</th>
+                    <th className={`${thClass} text-right`}>Total</th>
+                    <th className={thClass}>Date</th>
                   </tr>
                 )}
               </thead>
@@ -233,41 +326,97 @@ export default function CombinedListModal({
                         <td className={`${tdClass} text-right font-mono`}>{fmt(c.totalSpent)}</td>
                       </tr>
                     ))
-                  : filteredProducts.map((p) => {
-                      const st = productStatusStyle[p.status] ?? {
-                        bg: 'rgba(23,32,51,0.06)',
-                        color: 'var(--krahila-muted)',
-                        label: p.status,
-                      }
-                      return (
-                        <tr
-                          key={p.id}
-                          onClick={() => onOpenRecord(p.org, 'products', p.id)}
-                          className="cursor-pointer hover:bg-black/[0.03]"
-                          style={{ borderTop: '1px solid rgba(23,32,51,0.05)' }}
-                        >
-                          <td className={`${tdClass} font-medium`}>{p.name}</td>
-                          <td className={tdClass}>{orgCell(p.org)}</td>
-                          <td className={`${tdClass} font-mono`} style={{ color: 'var(--krahila-muted)' }}>
-                            {p.sku}
-                          </td>
-                          <td className={tdClass} style={{ color: 'var(--krahila-muted)' }}>
-                            {p.category}
-                          </td>
-                          <td className={`${tdClass} text-right font-mono`}>{fmt(p.price)}</td>
-                          <td className={`${tdClass} text-right font-mono`}>{p.stock}</td>
-                          <td className={`${tdClass} text-right font-mono`}>{p.sales}</td>
-                          <td className={tdClass}>
-                            <span
-                              className="px-1.5 py-0.5 rounded whitespace-nowrap"
-                              style={{ background: st.bg, color: st.color }}
-                            >
-                              {st.label}
-                            </span>
-                          </td>
-                        </tr>
-                      )
-                    })}
+                  : kind === 'products'
+                    ? filteredProducts.map((p) => {
+                        const st = productStatusStyle[p.status] ?? {
+                          bg: 'rgba(23,32,51,0.06)',
+                          color: 'var(--krahila-muted)',
+                          label: p.status,
+                        }
+                        return (
+                          <tr
+                            key={p.id}
+                            onClick={() => onOpenRecord(p.org, 'products', p.id)}
+                            className="cursor-pointer hover:bg-black/[0.03]"
+                            style={{ borderTop: '1px solid rgba(23,32,51,0.05)' }}
+                          >
+                            <td className={`${tdClass} font-medium`}>{p.name}</td>
+                            <td className={tdClass}>{orgCell(p.org)}</td>
+                            <td className={`${tdClass} font-mono`} style={{ color: 'var(--krahila-muted)' }}>
+                              {p.sku}
+                            </td>
+                            <td className={tdClass} style={{ color: 'var(--krahila-muted)' }}>
+                              {p.category}
+                            </td>
+                            <td className={`${tdClass} text-right font-mono`}>{fmt(p.price)}</td>
+                            <td className={`${tdClass} text-right font-mono`}>{p.stock}</td>
+                            <td className={`${tdClass} text-right font-mono`}>{p.sales}</td>
+                            <td className={tdClass}>
+                              <span
+                                className="px-1.5 py-0.5 rounded whitespace-nowrap"
+                                style={{ background: st.bg, color: st.color }}
+                              >
+                                {st.label}
+                              </span>
+                            </td>
+                          </tr>
+                        )
+                      })
+                    : kind === 'staff'
+                      ? filteredStaff.map((s) => (
+                          <tr
+                            key={s.id}
+                            onClick={() => {
+                              if (s.org !== 'all') onOpenRecord(s.org, 'users', s.id)
+                            }}
+                            className={s.org !== 'all' ? 'cursor-pointer hover:bg-black/[0.03]' : ''}
+                            style={{ borderTop: '1px solid rgba(23,32,51,0.05)' }}
+                          >
+                            <td className={`${tdClass} font-medium`}>{s.name}</td>
+                            <td className={tdClass}>
+                              {s.org === 'all' ? 'All orgs' : orgCell(s.org)}
+                            </td>
+                            <td className={`${tdClass} capitalize`} style={{ color: 'var(--krahila-muted)' }}>
+                              {s.role.replace(/_/g, ' ')}
+                            </td>
+                            <td className={tdClass} style={{ color: 'var(--krahila-muted)' }}>
+                              {s.email || '—'}
+                            </td>
+                            <td className={tdClass}>
+                              <span
+                                className="px-1.5 py-0.5 rounded whitespace-nowrap"
+                                style={{
+                                  background:
+                                    s.status === 'active'
+                                      ? 'rgba(20,116,61,0.10)'
+                                      : 'rgba(107,114,128,0.12)',
+                                  color: s.status === 'active' ? '#14743D' : '#6B7280',
+                                }}
+                              >
+                                {s.status === 'active' ? 'Active' : 'Inactive'}
+                              </span>
+                            </td>
+                          </tr>
+                        ))
+                      : filteredOrders.map((o) => (
+                          <tr
+                            key={o.id}
+                            onClick={() => onOpenRecord(o.org, 'transactions', o.id)}
+                            className="cursor-pointer hover:bg-black/[0.03]"
+                            style={{ borderTop: '1px solid rgba(23,32,51,0.05)' }}
+                          >
+                            <td className={`${tdClass} font-mono font-medium`}>{o.orderNumber}</td>
+                            <td className={tdClass}>{o.customerName}</td>
+                            <td className={tdClass}>{orgCell(o.org)}</td>
+                            <td className={`${tdClass} capitalize`} style={{ color: 'var(--krahila-muted)' }}>
+                              {o.paymentMethod.replace(/_/g, ' ')}
+                            </td>
+                            <td className={`${tdClass} text-right font-mono`}>{fmt(o.total)}</td>
+                            <td className={`${tdClass} font-mono`} style={{ color: 'var(--krahila-muted)' }}>
+                              {o.date}
+                            </td>
+                          </tr>
+                        ))}
               </tbody>
             </table>
           )}

@@ -15,7 +15,9 @@ import {
   Download,
   FileText,
   CheckCheck,
+  CheckCircle2,
   Activity,
+  UserCheck,
 } from 'lucide-react'
 import {
   XAxis,
@@ -46,7 +48,7 @@ import {
   markNotificationRead,
 } from '@backend/actions/notifications'
 import { downloadReport } from '@frontend/lib/download-report'
-import CombinedListModal from './CombinedListModal'
+import CombinedListModal, { type CombinedListKind } from './CombinedListModal'
 import ActiveOrganizationsSection from './ActiveOrganizationsSection'
 
 interface Props {
@@ -106,7 +108,7 @@ export default function SuperAdminDashboard({
   const [exporting, setExporting] = useState<'pdf' | 'csv' | null>(null)
   const [isPending, startTransition] = useTransition()
   const notifRef = useRef<HTMLDivElement>(null)
-  const [listModal, setListModal] = useState<'customers' | 'products' | null>(null)
+  const [listModal, setListModal] = useState<CombinedListKind | null>(null)
 
   const currency = data.settings.preferences.currency
   const timezone = data.settings.preferences.timezone
@@ -201,6 +203,21 @@ export default function SuperAdminDashboard({
   const consolidatedPeriodSales = useMemo(
     () => periodSalesTransactions.reduce((sum, t) => sum + t.total, 0),
     [periodSalesTransactions],
+  )
+
+  const periodRealTransactions = useMemo(
+    () => reportPeriodTransactions.filter((t) => !isHistoricalRollup(t)),
+    [reportPeriodTransactions],
+  )
+
+  const periodCompletedOrders = useMemo(
+    () => periodRealTransactions.filter((t) => t.status === 'completed'),
+    [periodRealTransactions],
+  )
+
+  const activeStaffCount = useMemo(
+    () => data.staff.filter((s) => s.status === 'active').length,
+    [data.staff],
   )
 
   const periodLabels: Record<ReportPeriod, string> = {
@@ -856,7 +873,7 @@ export default function SuperAdminDashboard({
         </div>
 
         {/* Stat Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
           {[
             {
               label: view === 'reports' ? 'Consolidated Sales' : 'Total Sales',
@@ -865,6 +882,17 @@ export default function SuperAdminDashboard({
               icon: TrendingUp,
               accent: '#5D46B4',
               delta: reportMonthlyData.salesDelta,
+            },
+            {
+              label: 'Total Completed Orders',
+              value: periodCompletedOrders.length.toLocaleString(),
+              sub: `Across all orgs · ${selectedPeriodLabel}`,
+              icon: CheckCircle2,
+              accent: '#14743D',
+              delta:
+                periodRealTransactions.length > 0
+                  ? `${Math.round((periodCompletedOrders.length / periodRealTransactions.length) * 100)}% completed`
+                  : '—',
             },
             {
               label: 'Total Customers',
@@ -886,6 +914,17 @@ export default function SuperAdminDashboard({
                   : `${data.products.filter((p) => p.status === 'active').length} active`,
             },
             {
+              label: 'Total Staff',
+              value: data.staff.length.toString(),
+              sub: `${activeStaffCount} active across orgs`,
+              icon: UserCheck,
+              accent: '#0F766E',
+              delta:
+                activeStaffCount === data.staff.length
+                  ? 'All active'
+                  : `${data.staff.length - activeStaffCount} inactive`,
+            },
+            {
               label: 'Organizations',
               value: data.organizations.length.toString(),
               sub: `${activeOrgsCount} active`,
@@ -897,12 +936,16 @@ export default function SuperAdminDashboard({
                   : `${data.organizations.length - activeOrgsCount} inactive`,
             },
           ].map((card) => {
-            const menuKey: 'customers' | 'products' | null =
+            const menuKey: CombinedListKind | null =
               card.label === 'Total Customers'
                 ? 'customers'
                 : card.label === 'Total Products'
                   ? 'products'
-                  : null
+                  : card.label === 'Total Staff'
+                    ? 'staff'
+                    : card.label === 'Total Completed Orders'
+                      ? 'orders'
+                      : null
             const handleClick = () => {
               if (menuKey) {
                 setListModal(menuKey)
@@ -917,11 +960,15 @@ export default function SuperAdminDashboard({
                 ? 'View all customers across orgs'
                 : menuKey === 'products'
                   ? 'View all products across orgs'
-                  : card.label === 'Organizations'
-                    ? 'View all organizations'
-                    : view === 'reports'
-                      ? 'Back to overview'
-                      : 'Open consolidated reports'
+                  : menuKey === 'staff'
+                    ? 'View all staff across orgs'
+                    : menuKey === 'orders'
+                      ? 'View completed orders across orgs'
+                      : card.label === 'Organizations'
+                        ? 'View all organizations'
+                        : view === 'reports'
+                          ? 'Back to overview'
+                          : 'Open consolidated reports'
             return (
             <div key={card.label}>
             <button
@@ -1387,6 +1434,8 @@ export default function SuperAdminDashboard({
           kind={listModal}
           customers={periodCustomers}
           products={data.products}
+          staff={data.staff}
+          orders={periodCompletedOrders}
           organizations={data.organizations}
           periodLabel={selectedPeriodLabel}
           fmt={fmt}
