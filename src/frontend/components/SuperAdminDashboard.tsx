@@ -1372,13 +1372,15 @@ export default function SuperAdminDashboard({
           </div>
         </div>
 
-        <ActiveOrganizationsSection
-          data={data}
-          onSelectOrg={(org) => onSelectOrg(org)}
-          onRefresh={onRefresh}
-          onToast={onToast}
-          onUnauthorized={onUnauthorized}
-        />
+        {view === 'overview' && (
+          <ActiveOrganizationsSection
+            data={data}
+            onSelectOrg={(org) => onSelectOrg(org)}
+            onRefresh={onRefresh}
+            onToast={onToast}
+            onUnauthorized={onUnauthorized}
+          />
+        )}
       </main>
       {listModal && (
         <CombinedListModal
