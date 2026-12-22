@@ -218,20 +218,53 @@ async function upsertMapping(
     existing.remoteUpdatedAt = fingerprint
     existing.lastSyncedAt = nowIso
   } else {
-    const created = (await payload.create({
-      collection: 'sync-mappings' as never,
-      overrideAccess: true,
-      context: SYNC_CTX,
-      data: {
-        orgSlug,
-        collectionSlug,
-        remoteId,
-        centralId,
-        remoteUpdatedAt: fingerprint,
-        lastSyncedAt: nowIso,
-      } as never,
-    })) as unknown as SyncMappingDoc
-    mappings.set(key, created)
+    try {
+      const created = (await payload.create({
+        collection: 'sync-mappings' as never,
+        overrideAccess: true,
+        context: SYNC_CTX,
+        data: {
+          orgSlug,
+          collectionSlug,
+          remoteId,
+          centralId,
+          remoteUpdatedAt: fingerprint,
+          lastSyncedAt: nowIso,
+        } as never,
+      })) as unknown as SyncMappingDoc
+      mappings.set(key, created)
+    } catch (err) {
+      const found = await payload.find({
+        collection: 'sync-mappings' as never,
+        overrideAccess: true,
+        depth: 0,
+        limit: 1,
+        where: {
+          and: [
+            { orgSlug: { equals: orgSlug } },
+            { collectionSlug: { equals: collectionSlug } },
+            { remoteId: { equals: remoteId } },
+          ],
+        },
+      })
+      const existingDoc = found.docs[0] as unknown as SyncMappingDoc | undefined
+      if (!existingDoc) throw err
+      await payload.update({
+        collection: 'sync-mappings' as never,
+        id: existingDoc.id,
+        overrideAccess: true,
+        context: SYNC_CTX,
+        data: {
+          centralId,
+          remoteUpdatedAt: fingerprint,
+          lastSyncedAt: nowIso,
+        } as never,
+      })
+      existingDoc.centralId = centralId
+      existingDoc.remoteUpdatedAt = fingerprint
+      existingDoc.lastSyncedAt = nowIso
+      mappings.set(key, existingDoc)
+    }
   }
 }
 
@@ -544,7 +577,25 @@ async function syncTransaction(
       if (extractRelationId(found.organization) === centralOrgId) {
         targetId = String(found.id)
       } else {
-        payloadData.orderNumber = `${payloadData.orderNumber}-${orgSlug.toUpperCase()}`
+        const suffixed = `${payloadData.orderNumber}-${orgSlug.toUpperCase()}`
+        const bySuffixed = await payload.find({
+          collection: 'transactions' as never,
+          overrideAccess: true,
+          depth: 0,
+          limit: 1,
+          where: { orderNumber: { equals: suffixed } },
+        })
+        if (bySuffixed.docs.length > 0) {
+          const foundSuffixed = bySuffixed.docs[0] as { id: string; organization?: unknown }
+          if (extractRelationId(foundSuffixed.organization) === centralOrgId) {
+            targetId = String(foundSuffixed.id)
+            payloadData.orderNumber = suffixed
+          } else {
+            payloadData.orderNumber = `${suffixed}-${tx.remoteId.slice(0, 6)}`
+          }
+        } else {
+          payloadData.orderNumber = suffixed
+        }
       }
     }
   }
