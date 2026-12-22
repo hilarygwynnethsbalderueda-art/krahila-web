@@ -70,6 +70,41 @@ export function filterTransactionsByPeriod(
   return transactions.filter((t) => t.date >= startIso)
 }
 
+export function filterCustomersByPeriod(
+  customers: Customer[],
+  period: ReportPeriod,
+  referenceDate: Date,
+  periodTransactions?: Transaction[],
+): Customer[] {
+  if (period === 'all') return customers
+
+  const activeCustomerIds = new Set(
+    (periodTransactions ?? [])
+      .filter((t) => !isHistoricalRollup(t) && t.customerId)
+      .map((t) => t.customerId),
+  )
+
+  if (/^\d{4}$/.test(period)) {
+    const startIso = `${period}-01-01`
+    const endIso = `${period}-12-31`
+    return customers.filter((c) => {
+      const joined = (c.joinedAt || '').slice(0, 10)
+      return (joined >= startIso && joined <= endIso) || activeCustomerIds.has(c.id)
+    })
+  }
+
+  const refYear = referenceDate.getUTCFullYear()
+  const refMonth = referenceDate.getUTCMonth()
+  const monthsBack = period === '1m' ? 0 : period === '3m' ? 2 : period === '6m' ? 5 : 11
+  const startDate = new Date(Date.UTC(refYear, refMonth - monthsBack, 1))
+  const startIso = startDate.toISOString().slice(0, 10)
+
+  return customers.filter((c) => {
+    const joined = (c.joinedAt || '').slice(0, 10)
+    return (joined !== '' && joined >= startIso) || activeCustomerIds.has(c.id)
+  })
+}
+
 export function buildMonthlySalesSeries(
   transactions: Transaction[],
   organizations: OrgConfig[],
@@ -252,6 +287,7 @@ export function buildReportSummary(params: {
   const referenceDate = getLatestDataDate(allScopedTx)
   const periodTx = filterTransactionsByPeriod(allScopedTx, period, referenceDate)
   const realPeriodTx = periodTx.filter((t) => !isHistoricalRollup(t))
+  const periodCustomers = filterCustomersByPeriod(scopedCustomers, period, referenceDate, realPeriodTx)
 
   const completedReal = realPeriodTx.filter((t) => t.status === 'completed')
   const completedAll = periodTx.filter((t) => t.status === 'completed')
@@ -342,8 +378,8 @@ export function buildReportSummary(params: {
     completedOrders,
     pendingOrders,
     avgOrderValue,
-    uniqueCustomers: scopedCustomers.length,
-    activeCustomers: scopedCustomers.filter((c) => c.status === 'active').length,
+    uniqueCustomers: periodCustomers.length,
+    activeCustomers: periodCustomers.filter((c) => c.status === 'active').length,
     totalProducts: scopedProducts.length,
     activeProducts: scopedProducts.filter((p) => p.status === 'active').length,
     refundRate,

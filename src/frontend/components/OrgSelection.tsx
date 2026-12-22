@@ -13,21 +13,13 @@ import {
   Users,
   TrendingUp,
   Plus,
-  Pencil,
-  Power,
-  Trash2,
   X,
 } from 'lucide-react'
-import type { DashboardBundle, OrgConfig, OrgId } from '@shared/types'
+import type { DashboardBundle, OrgId } from '@shared/types'
 import type { OrgIconName } from '@shared/krahila-domain'
 import { formatCurrency } from '@shared/format'
 import { isHistoricalRollup } from '@backend/data/analytics'
-import {
-  createOrganization,
-  deleteOrganization,
-  setOrganizationStatus,
-  updateOrganization,
-} from '@backend/actions/organizations'
+import { createOrganization } from '@backend/actions/organizations'
 
 interface Props {
   data: DashboardBundle
@@ -84,15 +76,10 @@ export default function OrgSelection({
   onToast,
   onUnauthorized,
 }: Props) {
-  const [modalMode, setModalMode] = useState<'create' | 'edit' | null>(null)
-  const [editingOrg, setEditingOrg] = useState<OrgConfig | null>(null)
+  const [createOpen, setCreateOpen] = useState(false)
   const [form, setForm] = useState<OrgFormState>(emptyForm)
   const [formError, setFormError] = useState('')
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
-  const [statusConfirmOrg, setStatusConfirmOrg] = useState<OrgConfig | null>(null)
-  const [deleteConfirmOrg, setDeleteConfirmOrg] = useState<OrgConfig | null>(null)
-  const [deleteConfirmText, setDeleteConfirmText] = useState('')
-  const [deleteError, setDeleteError] = useState('')
   const [isPending, startTransition] = useTransition()
 
   const currency = data.settings.preferences.currency
@@ -103,31 +90,11 @@ export default function OrgSelection({
     [data.transactions],
   )
 
-  const activeCount = data.organizations.filter((o) => o.status === 'active').length
-
   const openCreateModal = () => {
     setForm(emptyForm)
-    setEditingOrg(null)
     setFormError('')
     setFieldErrors({})
-    setModalMode('create')
-  }
-
-  const openEditModal = (org: OrgConfig) => {
-    setEditingOrg(org)
-    setForm({
-      name: org.name,
-      slug: org.id,
-      tagline: org.tagline,
-      description: org.description,
-      accent: org.accent,
-      categoriesText: org.categories.join(', '),
-      leadName: org.leadName,
-      icon: org.icon,
-    })
-    setFormError('')
-    setFieldErrors({})
-    setModalMode('edit')
+    setCreateOpen(true)
   }
 
   const handleSaveOrg = (e: React.FormEvent) => {
@@ -142,7 +109,7 @@ export default function OrgSelection({
       .filter(Boolean)
 
     startTransition(async () => {
-      const payload = {
+      const res = await createOrganization({
         name: form.name,
         slug: form.slug,
         tagline: form.tagline,
@@ -151,12 +118,7 @@ export default function OrgSelection({
         categories,
         leadName: form.leadName,
         icon: form.icon,
-      }
-
-      const res =
-        modalMode === 'edit' && editingOrg
-          ? await updateOrganization(editingOrg.docId, payload)
-          : await createOrganization(payload)
+      })
 
       if (res.unauthorized) return onUnauthorized()
       if (!res.ok) {
@@ -165,59 +127,8 @@ export default function OrgSelection({
         return
       }
 
-      setModalMode(null)
-      setEditingOrg(null)
-      onToast(
-        'success',
-        modalMode === 'edit'
-          ? `Updated ${res.data?.name ?? 'organization'}.`
-          : `Created ${res.data?.name ?? 'organization'}.`,
-      )
-      onRefresh()
-    })
-  }
-
-  const handleConfirmToggleStatus = () => {
-    if (!statusConfirmOrg || isPending) return
-    const nextStatus = statusConfirmOrg.status === 'active' ? 'inactive' : 'active'
-
-    startTransition(async () => {
-      const res = await setOrganizationStatus(statusConfirmOrg.docId, nextStatus)
-      if (res.unauthorized) return onUnauthorized()
-      if (!res.ok) {
-        onToast('error', res.error || 'Could not update organization status.')
-        return
-      }
-      setStatusConfirmOrg(null)
-      onToast(
-        'success',
-        `${statusConfirmOrg.name} is now ${nextStatus === 'active' ? 'active' : 'inactive'}.`,
-      )
-      onRefresh()
-    })
-  }
-
-  const openDeleteModal = (org: OrgConfig) => {
-    setDeleteConfirmOrg(org)
-    setDeleteConfirmText('')
-    setDeleteError('')
-  }
-
-  const handleConfirmDelete = () => {
-    if (!deleteConfirmOrg || isPending) return
-    if (deleteConfirmText.trim() !== deleteConfirmOrg.name) return
-    const target = deleteConfirmOrg
-    setDeleteError('')
-
-    startTransition(async () => {
-      const res = await deleteOrganization(target.docId)
-      if (res.unauthorized) return onUnauthorized()
-      if (!res.ok) {
-        setDeleteError(res.error || 'Could not delete organization.')
-        return
-      }
-      setDeleteConfirmOrg(null)
-      onToast('success', `Deleted ${target.name}.`)
+      setCreateOpen(false)
+      onToast('success', `Created ${res.data?.name ?? 'organization'}.`)
       onRefresh()
     })
   }
@@ -416,123 +327,6 @@ export default function OrgSelection({
           })}
         </div>
 
-        {/* Administrative table */}
-        <div
-          className="mt-8 rounded-2xl overflow-hidden"
-          style={{
-            background: 'var(--krahila-panel)',
-            border: '1px solid rgba(23,32,51,0.06)',
-          }}
-        >
-          <div
-            className="flex flex-wrap items-center justify-between gap-3 p-5"
-            style={{ borderBottom: '1px solid rgba(23,32,51,0.06)' }}
-          >
-            <div>
-              <h2 className="font-semibold text-sm" style={{ color: 'var(--krahila-ink)' }}>
-                Active Organizations
-              </h2>
-              <p className="text-xs mt-1" style={{ color: 'var(--krahila-muted)' }}>
-                Administrative status and organization-level actions
-              </p>
-            </div>
-            <span className="text-xs font-mono" style={{ color: '#14743D' }}>
-              {activeCount} active / {data.organizations.length} total
-            </span>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr
-                  style={{
-                    color: 'var(--krahila-muted)',
-                    borderBottom: '1px solid rgba(23,32,51,0.06)',
-                  }}
-                >
-                  {['Organization', 'Organization Lead', 'Products', 'Status', 'Actions'].map(
-                    (label) => (
-                      <th key={label} className="text-left px-5 py-3 font-medium">
-                        {label}
-                      </th>
-                    ),
-                  )}
-                </tr>
-              </thead>
-              <tbody>
-                {data.organizations.map((org) => {
-                  const inactive = org.status === 'inactive'
-                  return (
-                    <tr key={org.docId} style={{ borderBottom: '1px solid rgba(23,32,51,0.04)' }}>
-                      <td className="px-5 py-4 font-medium" style={{ color: 'var(--krahila-ink)' }}>
-                        {org.name}
-                      </td>
-                      <td className="px-5 py-4" style={{ color: org.accent }}>
-                        {org.leadName}
-                      </td>
-                      <td className="px-5 py-4 font-mono" style={{ color: 'var(--krahila-muted)' }}>
-                        {data.products.filter((p) => p.org === org.id).length}
-                      </td>
-                      <td className="px-5 py-4">
-                        <span
-                          className="px-2 py-1 rounded-full"
-                          style={{
-                            background: inactive
-                              ? 'rgba(107,114,128,0.12)'
-                              : 'rgba(74,222,128,0.1)',
-                            color: inactive ? '#6B7280' : '#14743D',
-                          }}
-                        >
-                          {inactive ? 'Inactive' : 'Active'}
-                        </span>
-                      </td>
-                      <td className="px-5 py-4">
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(org)}
-                            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg"
-                            style={{
-                              background: 'rgba(23,32,51,0.05)',
-                              color: 'var(--krahila-muted)',
-                            }}
-                          >
-                            <Pencil size={12} /> Edit
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setStatusConfirmOrg(org)}
-                            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg"
-                            style={{
-                              background: inactive
-                                ? 'rgba(74,222,128,0.12)'
-                                : 'rgba(248,113,113,0.08)',
-                              color: inactive ? '#14743D' : '#AA2739',
-                            }}
-                          >
-                            <Power size={12} /> {inactive ? 'Reactivate' : 'Deactivate'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openDeleteModal(org)}
-                            aria-label={`Delete ${org.name}`}
-                            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg"
-                            style={{
-                              background: 'rgba(170,39,57,0.1)',
-                              color: '#AA2739',
-                            }}
-                          >
-                            <Trash2 size={12} /> Delete
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
         {/* Company summary bar */}
         <div
           className="mt-8 p-5 rounded-2xl"
@@ -590,8 +384,8 @@ export default function OrgSelection({
         </div>
       </main>
 
-      {/* Create / Edit Organization Modal */}
-      {modalMode && (
+      {/* Create Organization Modal */}
+      {createOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto">
           <div
             className="rounded-2xl p-6 w-full max-w-lg my-auto"
@@ -602,12 +396,12 @@ export default function OrgSelection({
           >
             <div className="flex items-center justify-between mb-4">
               <h3 className="font-semibold text-base" style={{ color: 'var(--krahila-ink)' }}>
-                {modalMode === 'edit' ? `Edit ${editingOrg?.name}` : 'Add New Organization'}
+                Add New Organization
               </h3>
               <button
                 type="button"
                 disabled={isPending}
-                onClick={() => setModalMode(null)}
+                onClick={() => setCreateOpen(false)}
                 aria-label="Close modal"
                 style={{ color: 'var(--krahila-muted)' }}
               >
@@ -638,15 +432,11 @@ export default function OrgSelection({
                       setForm((f) => ({
                         ...f,
                         name: val,
-                        ...(modalMode === 'create'
-                          ? {
-                              slug: val
-                                .toLowerCase()
-                                .replace(/^krahila\s+/i, '')
-                                .replace(/[^a-z0-9]+/g, '-')
-                                .replace(/^-+|-+$/g, ''),
-                            }
-                          : {}),
+                        slug: val
+                          .toLowerCase()
+                          .replace(/^krahila\s+/i, '')
+                          .replace(/[^a-z0-9]+/g, '-')
+                          .replace(/^-+|-+$/g, ''),
                       }))
                     }}
                     placeholder="Krahila Accessories"
@@ -670,10 +460,9 @@ export default function OrgSelection({
                   </label>
                   <input
                     value={form.slug}
-                    disabled={modalMode === 'edit'}
                     onChange={(e) => setForm((f) => ({ ...f, slug: e.target.value }))}
                     placeholder="accessories"
-                    className="w-full px-3 py-2 rounded-xl text-sm outline-none font-mono disabled:opacity-60"
+                    className="w-full px-3 py-2 rounded-xl text-sm outline-none font-mono"
                     style={{
                       background: 'var(--krahila-field)',
                       border: `1px solid ${fieldErrors.slug ? '#AA2739' : 'rgba(23,32,51,0.08)'}`,
@@ -835,7 +624,7 @@ export default function OrgSelection({
                 <button
                   type="button"
                   disabled={isPending}
-                  onClick={() => setModalMode(null)}
+                  onClick={() => setCreateOpen(false)}
                   className="flex-1 py-2.5 rounded-xl text-sm"
                   style={{ background: 'rgba(23,32,51,0.06)', color: 'var(--krahila-muted)' }}
                 >
@@ -847,137 +636,10 @@ export default function OrgSelection({
                   className="flex-1 py-2.5 rounded-xl text-sm font-semibold disabled:opacity-60"
                   style={{ background: '#5D46B4', color: '#FFFFFF' }}
                 >
-                  {isPending
-                    ? 'Saving…'
-                    : modalMode === 'edit'
-                      ? 'Save Changes'
-                      : 'Create Organization'}
+                  {isPending ? 'Saving…' : 'Create Organization'}
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
-
-      {/* Deactivate / Reactivate Confirm Modal */}
-      {statusConfirmOrg && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div
-            className="rounded-2xl p-6 w-full max-w-sm"
-            style={{
-              background: 'var(--krahila-panel)',
-              border: '1px solid rgba(23,32,51,0.1)',
-            }}
-          >
-            <h3 className="font-semibold mb-2" style={{ color: 'var(--krahila-ink)' }}>
-              {statusConfirmOrg.status === 'active'
-                ? `Deactivate ${statusConfirmOrg.name}?`
-                : `Reactivate ${statusConfirmOrg.name}?`}
-            </h3>
-            <p className="text-xs mb-5 leading-relaxed" style={{ color: 'var(--krahila-muted)' }}>
-              {statusConfirmOrg.status === 'active'
-                ? 'Existing records remain readable, but new transactions cannot be created while this organization is inactive.'
-                : 'This organization will be restored to active status and enabled for new transactions.'}
-            </p>
-            <div className="flex gap-3">
-              <button
-                type="button"
-                disabled={isPending}
-                onClick={() => setStatusConfirmOrg(null)}
-                className="flex-1 py-2 rounded-xl text-sm"
-                style={{ background: 'rgba(23,32,51,0.06)', color: 'var(--krahila-ink)' }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={isPending}
-                onClick={handleConfirmToggleStatus}
-                className="flex-1 py-2 rounded-xl text-sm font-medium disabled:opacity-60"
-                style={{
-                  background:
-                    statusConfirmOrg.status === 'active'
-                      ? 'rgba(248,113,113,0.15)'
-                      : 'rgba(74,222,128,0.15)',
-                  color: statusConfirmOrg.status === 'active' ? '#AA2739' : '#14743D',
-                }}
-              >
-                {isPending
-                  ? 'Saving…'
-                  : statusConfirmOrg.status === 'active'
-                    ? 'Deactivate'
-                    : 'Reactivate'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Delete Confirm Modal */}
-      {deleteConfirmOrg && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div
-            role="dialog"
-            aria-modal="true"
-            className="rounded-2xl p-6 w-full max-w-sm"
-            style={{
-              background: 'var(--krahila-panel)',
-              border: '1px solid rgba(23,32,51,0.1)',
-            }}
-          >
-            <h3 className="font-semibold mb-2" style={{ color: 'var(--krahila-ink)' }}>
-              Delete {deleteConfirmOrg.name}?
-            </h3>
-            <p className="text-xs mb-4 leading-relaxed" style={{ color: 'var(--krahila-muted)' }}>
-              This permanently removes the organization and cannot be undone. Organizations that
-              still have products, customers, staff, or transactions cannot be deleted — deactivate
-              them instead.
-            </p>
-            <label className="text-xs mb-1 block" style={{ color: 'var(--krahila-muted)' }}>
-              Type <strong style={{ color: 'var(--krahila-ink)' }}>{deleteConfirmOrg.name}</strong>{' '}
-              to confirm
-            </label>
-            <input
-              value={deleteConfirmText}
-              onChange={(e) => setDeleteConfirmText(e.target.value)}
-              disabled={isPending}
-              autoFocus
-              className="w-full px-3 py-2 rounded-xl text-sm outline-none mb-4"
-              style={{
-                background: 'var(--krahila-field)',
-                border: '1px solid rgba(23,32,51,0.08)',
-                color: 'var(--krahila-ink)',
-              }}
-            />
-            {deleteError && (
-              <div
-                role="alert"
-                className="mb-4 px-3 py-2 rounded-xl text-xs"
-                style={{ background: 'rgba(248,113,113,0.12)', color: '#AA2739' }}
-              >
-                {deleteError}
-              </div>
-            )}
-            <div className="flex gap-3">
-              <button
-                type="button"
-                disabled={isPending}
-                onClick={() => setDeleteConfirmOrg(null)}
-                className="flex-1 py-2 rounded-xl text-sm"
-                style={{ background: 'rgba(23,32,51,0.06)', color: 'var(--krahila-ink)' }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={isPending || deleteConfirmText.trim() !== deleteConfirmOrg.name}
-                onClick={handleConfirmDelete}
-                className="flex-1 py-2 rounded-xl text-sm font-medium disabled:opacity-50"
-                style={{ background: '#AA2739', color: '#FFFFFF' }}
-              >
-                {isPending ? 'Deleting…' : 'Delete'}
-              </button>
-            </div>
           </div>
         </div>
       )}

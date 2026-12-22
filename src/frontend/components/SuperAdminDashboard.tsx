@@ -3,12 +3,10 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import {
   Bell,
-  ChevronRight,
   TrendingUp,
   Users,
   Package,
   Building2,
-  AlertTriangle,
   LayoutDashboard,
   ArrowUpRight,
   LogOut,
@@ -18,8 +16,6 @@ import {
   FileText,
   CheckCheck,
   Activity,
-  Moon,
-  Sun,
 } from 'lucide-react'
 import {
   XAxis,
@@ -39,6 +35,8 @@ import {
 } from '@shared/format'
 import {
   buildMonthlySalesSeries,
+  computeCustomerDelta,
+  filterCustomersByPeriod,
   filterTransactionsByPeriod,
   getLatestDataDate,
   isHistoricalRollup,
@@ -48,12 +46,8 @@ import {
   markNotificationRead,
 } from '@backend/actions/notifications'
 import { downloadReport } from '@frontend/lib/download-report'
-import {
-  getActiveTheme,
-  THEME_CHANGE_EVENT,
-  toggleTheme,
-  type ThemeMode,
-} from '@frontend/lib/theme'
+import CombinedListModal from './CombinedListModal'
+import ActiveOrganizationsSection from './ActiveOrganizationsSection'
 
 interface Props {
   data: DashboardBundle
@@ -106,13 +100,13 @@ export default function SuperAdminDashboard({
   const [notifOpen, setNotifOpen] = useState(false)
   const [notifFilter, setNotifFilter] = useState<NotifCategory>('all')
   const [readLiveIds, setReadLiveIds] = useState<string[]>([])
-  const [theme, setTheme] = useState<ThemeMode>('light')
   const [view, setView] = useState<'overview' | 'reports'>('overview')
   const [feedTab, setFeedTab] = useState<'transactions' | 'activities'>('transactions')
   const [reportPeriod, setReportPeriod] = useState<ReportPeriod>('6m')
   const [exporting, setExporting] = useState<'pdf' | 'csv' | null>(null)
   const [isPending, startTransition] = useTransition()
   const notifRef = useRef<HTMLDivElement>(null)
+  const [listModal, setListModal] = useState<'customers' | 'products' | null>(null)
 
   const currency = data.settings.preferences.currency
   const timezone = data.settings.preferences.timezone
@@ -120,9 +114,6 @@ export default function SuperAdminDashboard({
   const curSym = getCurrencySymbol(currency)
 
   useEffect(() => {
-    setTheme(getActiveTheme())
-    const sync = () => setTheme(getActiveTheme())
-    window.addEventListener(THEME_CHANGE_EVENT, sync)
     try {
       const saved = window.localStorage.getItem(READ_LIVE_NOTIFS_KEY)
       if (saved) {
@@ -132,7 +123,6 @@ export default function SuperAdminDashboard({
     } catch {
       // ignore storage errors
     }
-    return () => window.removeEventListener(THEME_CHANGE_EVENT, sync)
   }, [])
 
   // Close notification dropdown on outside click or Esc
@@ -164,14 +154,6 @@ export default function SuperAdminDashboard({
     [data.transactions],
   )
 
-  const totalSales = useMemo(
-    () =>
-      realTransactions
-        .filter((t) => t.status === 'completed')
-        .reduce((sum, t) => sum + t.total, 0),
-    [realTransactions],
-  )
-
   const reportReferenceDate = useMemo(
     () => getLatestDataDate(data.transactions),
     [data.transactions],
@@ -182,29 +164,73 @@ export default function SuperAdminDashboard({
     [data.transactions, reportPeriod, reportReferenceDate],
   )
 
+  const periodCustomers = useMemo(
+    () =>
+      filterCustomersByPeriod(
+        data.customers,
+        reportPeriod,
+        reportReferenceDate,
+        reportPeriodTransactions,
+      ),
+    [data.customers, reportPeriod, reportReferenceDate, reportPeriodTransactions],
+  )
+
+  const periodCustomerDelta = useMemo(() => {
+    if (/^\d{4}$/.test(reportPeriod)) {
+      return computeCustomerDelta(data.customers, new Date(`${reportPeriod}-12-31T12:00:00Z`))
+    }
+    return data.customerDelta
+  }, [data.customers, data.customerDelta, reportPeriod])
+
+  // Completed orders that count toward sales for the selected period.
+  // Mirrors buildReportSummary(): "This month" counts only real customer orders,
+  // longer periods also include historical roll-ups.
+  const periodSalesTransactions = useMemo(
+    () =>
+      reportPeriodTransactions.filter(
+        (t) => t.status === 'completed' && (reportPeriod !== '1m' || !isHistoricalRollup(t)),
+      ),
+    [reportPeriodTransactions, reportPeriod],
+  )
+
   const reportMonthlyData = useMemo(
-    () => buildMonthlySalesSeries(reportPeriodTransactions, data.organizations),
-    [reportPeriodTransactions, data.organizations],
+    () => buildMonthlySalesSeries(periodSalesTransactions, data.organizations),
+    [periodSalesTransactions, data.organizations],
   )
 
   const consolidatedPeriodSales = useMemo(
-    () =>
-      reportPeriodTransactions
-        .filter((t) => t.status === 'completed')
-        .reduce((sum, t) => sum + t.total, 0),
-    [reportPeriodTransactions],
+    () => periodSalesTransactions.reduce((sum, t) => sum + t.total, 0),
+    [periodSalesTransactions],
   )
 
-  const activeMonthlySales = view === 'reports' ? reportMonthlyData.series : data.monthlySales
+  const periodLabels: Record<ReportPeriod, string> = {
+    '1m': 'This Month',
+    '3m': 'Last 3 Months',
+    '6m': 'Last 6 Months',
+    '1y': 'This Year',
+    '2025': '2025 Report',
+    '2024': '2024 Report',
+    all: 'All Time',
+  }
+  const selectedPeriodLabel = periodLabels[reportPeriod]
+
+  const activeMonthlySales = reportMonthlyData.series
   const activeMonthRangeLabel =
-    view === 'reports'
-      ? reportPeriod === '2025' || reportPeriod === '2024'
-        ? `${reportPeriod} Report`
-        : reportMonthlyData.monthRangeLabel
-      : data.monthRangeLabel
+    reportPeriod === '2025' || reportPeriod === '2024'
+      ? `${reportPeriod} Report`
+      : reportMonthlyData.monthRangeLabel
 
   const lowStockItems = useMemo(
     () => data.products.filter((p) => p.status === 'low_stock' || p.status === 'out_of_stock'),
+    [data.products],
+  )
+
+  const topSellingProducts = useMemo(
+    () =>
+      data.products
+        .filter((p) => p.sales > 0)
+        .sort((a, b) => b.sales - a.sales || b.sales * b.price - a.sales * a.price)
+        .slice(0, 5),
     [data.products],
   )
 
@@ -213,17 +239,18 @@ export default function SuperAdminDashboard({
     [realTransactions],
   )
 
-  const salesByOrg = useMemo(() => {
-    const source = view === 'reports' ? reportPeriodTransactions : realTransactions
-    return data.organizations.map((org) => ({
-      orgId: org.id,
-      label: org.shortName,
-      value: source
-        .filter((t) => t.org === org.id && t.status === 'completed')
-        .reduce((s, t) => s + t.total, 0),
-      accent: org.accent,
-    }))
-  }, [data.organizations, realTransactions, reportPeriodTransactions, view])
+  const salesByOrg = useMemo(
+    () =>
+      data.organizations.map((org) => ({
+        orgId: org.id,
+        label: org.shortName,
+        value: periodSalesTransactions
+          .filter((t) => t.org === org.id)
+          .reduce((s, t) => s + t.total, 0),
+        accent: org.accent,
+      })),
+    [data.organizations, periodSalesTransactions],
+  )
 
   const maxOrgSale = Math.max(1, ...salesByOrg.map((s) => s.value))
   const activeOrgsCount = data.organizations.filter((o) => o.status === 'active').length
@@ -530,17 +557,6 @@ export default function SuperAdminDashboard({
           >
             Dashboard
           </button>
-          <button
-            type="button"
-            onClick={onOrganizations}
-            className="px-3 py-1.5 rounded-lg text-xs font-medium transition-all"
-            style={{
-              color: 'var(--krahila-muted)',
-              background: 'transparent',
-            }}
-          >
-            Organizations
-          </button>
         </nav>
 
         <div className="flex items-center gap-3">
@@ -696,15 +712,6 @@ export default function SuperAdminDashboard({
           </div>
           <button
             type="button"
-            onClick={() => setTheme(toggleTheme())}
-            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="flex size-11 cursor-pointer items-center justify-center rounded-lg bg-slate-100 text-[var(--krahila-muted)] transition-all hover:bg-slate-200/80 hover:text-[var(--krahila-ink)] active:scale-95 focus-visible:outline-2 focus-visible:outline-[#684BC3]"
-          >
-            {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
-          </button>
-          <button
-            type="button"
             onClick={onSettings}
             aria-label="System Settings"
             title="System Settings"
@@ -753,7 +760,7 @@ export default function SuperAdminDashboard({
             Super Admin Dashboard
           </h1>
           <div className="flex flex-wrap items-center gap-2">
-            {view === 'reports' && (
+            {view === 'overview' && (
               <>
                 <select
                   aria-label="Report period"
@@ -774,6 +781,23 @@ export default function SuperAdminDashboard({
                   <option value="2024">2024</option>
                   <option value="all">All time</option>
                 </select>
+                <button
+                  type="button"
+                  onClick={onOrganizations}
+                  className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium transition-all"
+                  style={{
+                    background: 'rgba(139,127,232,0.12)',
+                    color: '#5D46B4',
+                    border: '1px solid rgba(139,127,232,0.2)',
+                  }}
+                >
+                  <Building2 size={14} />
+                  Manage Organizations
+                </button>
+              </>
+            )}
+            {view === 'reports' && (
+              <>
                 <button
                   type="button"
                   disabled={exporting !== null}
@@ -804,19 +828,6 @@ export default function SuperAdminDashboard({
                 </button>
               </>
             )}
-            <button
-              type="button"
-              onClick={onOrganizations}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium transition-all"
-              style={{
-                background: 'rgba(139,127,232,0.12)',
-                color: '#5D46B4',
-                border: '1px solid rgba(139,127,232,0.2)',
-              }}
-            >
-              <Building2 size={14} />
-              Manage Organizations
-            </button>
           </div>
         </div>
 
@@ -855,7 +866,9 @@ export default function SuperAdminDashboard({
             ))}
           </div>
           <span className="px-3 text-xs font-mono" style={{ color: 'var(--krahila-subtle)' }}>
-            {view === 'reports' ? `Consolidated · ${data.periodLabel}` : 'Live database'}
+            {view === 'reports'
+              ? `Consolidated · ${selectedPeriodLabel}`
+              : `Live database · ${selectedPeriodLabel}`}
           </span>
         </div>
 
@@ -864,19 +877,19 @@ export default function SuperAdminDashboard({
           {[
             {
               label: view === 'reports' ? 'Consolidated Sales' : 'Total Sales',
-              value: fmt(view === 'reports' ? consolidatedPeriodSales : totalSales),
-              sub: view === 'reports' ? activeMonthRangeLabel : 'Completed customer orders',
+              value: fmt(consolidatedPeriodSales),
+              sub: activeMonthRangeLabel,
               icon: TrendingUp,
               accent: '#5D46B4',
-              delta: data.salesDelta,
+              delta: reportMonthlyData.salesDelta,
             },
             {
               label: 'Total Customers',
-              value: data.customers.length.toString(),
-              sub: 'Across all orgs',
+              value: periodCustomers.length.toString(),
+              sub: `Across all orgs · ${selectedPeriodLabel}`,
               icon: Users,
               accent: '#A8375B',
-              delta: data.customerDelta,
+              delta: periodCustomerDelta,
             },
             {
               label: 'Total Products',
@@ -900,10 +913,40 @@ export default function SuperAdminDashboard({
                   ? 'All online'
                   : `${data.organizations.length - activeOrgsCount} inactive`,
             },
-          ].map((card) => (
-            <div
-              key={card.label}
-              className="p-5 rounded-2xl"
+          ].map((card) => {
+            const menuKey: 'customers' | 'products' | null =
+              card.label === 'Total Customers'
+                ? 'customers'
+                : card.label === 'Total Products'
+                  ? 'products'
+                  : null
+            const handleClick = () => {
+              if (menuKey) {
+                setListModal(menuKey)
+              } else if (card.label === 'Organizations') {
+                onOrganizations()
+              } else {
+                setView((v) => (v === 'reports' ? 'overview' : 'reports'))
+              }
+            }
+            const hint =
+              menuKey === 'customers'
+                ? 'View all customers across orgs'
+                : menuKey === 'products'
+                  ? 'View all products across orgs'
+                  : card.label === 'Organizations'
+                    ? 'View all organizations'
+                    : view === 'reports'
+                      ? 'Back to overview'
+                      : 'Open consolidated reports'
+            return (
+            <div key={card.label}>
+            <button
+              type="button"
+              onClick={handleClick}
+              title={hint}
+              aria-haspopup={menuKey ? 'dialog' : undefined}
+              className="group w-full text-left p-5 rounded-2xl transition-all hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus-visible:ring-2 cursor-pointer"
               style={{
                 background: 'var(--krahila-panel)',
                 border: '1px solid rgba(23,32,51,0.06)',
@@ -934,11 +977,20 @@ export default function SuperAdminDashboard({
               <div className="text-xs" style={{ color: 'var(--krahila-muted)' }}>
                 {card.label}
               </div>
-              <div className="text-xs mt-0.5" style={{ color: 'var(--krahila-subtle)' }}>
-                {card.sub}
+              <div className="flex items-center justify-between gap-2 mt-0.5">
+                <span className="text-xs" style={{ color: 'var(--krahila-subtle)' }}>
+                  {card.sub}
+                </span>
+                <ArrowUpRight
+                  size={12}
+                  className="opacity-0 group-hover:opacity-100 transition-opacity"
+                  style={{ color: card.accent }}
+                />
               </div>
+            </button>
             </div>
-          ))}
+            )
+          })}
         </div>
 
         {/* Charts row */}
@@ -954,7 +1006,7 @@ export default function SuperAdminDashboard({
             <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
               <div>
                 <h3 className="font-semibold text-sm" style={{ color: 'var(--krahila-ink)' }}>
-                  {view === 'reports' ? 'Global Transaction Trend' : 'Monthly Sales Trend'}
+                  Monthly Sales Trend
                 </h3>
                 <p className="text-xs mt-0.5" style={{ color: 'var(--krahila-muted)' }}>
                   {activeMonthRangeLabel}
@@ -1034,7 +1086,7 @@ export default function SuperAdminDashboard({
               Sales by Org
             </h3>
             <p className="text-xs mb-5" style={{ color: 'var(--krahila-muted)' }}>
-              {data.periodLabel}
+              {selectedPeriodLabel}
             </p>
             <div className="space-y-4">
               {salesByOrg.map((org) => (
@@ -1061,41 +1113,6 @@ export default function SuperAdminDashboard({
                       style={{ width: `${(org.value / maxOrgSale) * 100}%`, background: org.accent }}
                     />
                   </div>
-                </button>
-              ))}
-            </div>
-
-            <div className="mt-6 pt-4" style={{ borderTop: '1px solid rgba(23,32,51,0.06)' }}>
-              <p className="text-xs mb-3" style={{ color: 'var(--krahila-muted)' }}>
-                Quick Access
-              </p>
-              {data.organizations.map((org) => (
-                <button
-                  type="button"
-                  key={org.id}
-                  onClick={() => onSelectOrg(org.id)}
-                  className="w-full flex items-center justify-between p-2.5 rounded-lg mb-1.5 transition-all text-left group"
-                  style={{
-                    background: 'rgba(23,32,51,0.03)',
-                    border: '1px solid rgba(23,32,51,0.04)',
-                    opacity: org.status === 'inactive' ? 0.6 : 1,
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.background = org.accentMuted
-                    e.currentTarget.style.borderColor = org.accentRing
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = 'rgba(23,32,51,0.03)'
-                    e.currentTarget.style.borderColor = 'rgba(23,32,51,0.04)'
-                  }}
-                >
-                  <div className="flex items-center gap-2">
-                    <div className="w-1.5 h-1.5 rounded-full" style={{ background: org.accent }} />
-                    <span className="text-xs font-medium" style={{ color: 'var(--krahila-ink)' }}>
-                      {org.shortName}
-                    </span>
-                  </div>
-                  <ChevronRight size={12} style={{ color: 'var(--krahila-muted)' }} />
                 </button>
               ))}
             </div>
@@ -1289,7 +1306,7 @@ export default function SuperAdminDashboard({
             )}
           </div>
 
-          {/* Low Stock Alerts */}
+          {/* Top 5 Selling Products (all orgs) */}
           <div
             className="p-5 rounded-2xl"
             style={{
@@ -1298,24 +1315,24 @@ export default function SuperAdminDashboard({
             }}
           >
             <div className="flex items-center gap-2 mb-4">
-              <AlertTriangle size={14} style={{ color: '#805100' }} />
+              <TrendingUp size={14} style={{ color: '#14743D' }} />
               <h3 className="font-semibold text-sm" style={{ color: 'var(--krahila-ink)' }}>
-                Stock Alerts
+                Top Selling Products
               </h3>
               <span
-                className="ml-auto text-xs px-2 py-0.5 rounded font-mono"
-                style={{ background: 'rgba(251,191,36,0.12)', color: '#805100' }}
+                className="ml-auto text-[10px] px-2 py-0.5 rounded"
+                style={{ background: 'rgba(20,116,61,0.10)', color: '#14743D' }}
               >
-                {lowStockItems.length}
+                All orgs
               </span>
             </div>
-            {lowStockItems.length === 0 ? (
+            {topSellingProducts.length === 0 ? (
               <p className="text-xs py-8 text-center" style={{ color: 'var(--krahila-muted)' }}>
-                All products are well stocked.
+                No product sales recorded yet.
               </p>
             ) : (
-              <div className="space-y-2 max-h-80 overflow-y-auto">
-                {lowStockItems.map((p) => {
+              <div className="space-y-2">
+                {topSellingProducts.map((p, index) => {
                   const org = orgBySlug.get(p.org)
                   return (
                     <button
@@ -1328,34 +1345,41 @@ export default function SuperAdminDashboard({
                         border: '1px solid rgba(23,32,51,0.04)',
                       }}
                     >
-                      <div className="flex items-start justify-between gap-2 mb-1">
+                      <div className="flex items-start gap-3">
                         <span
-                          className="text-xs font-medium leading-tight"
-                          style={{ color: 'var(--krahila-ink)' }}
-                        >
-                          {p.name}
-                        </span>
-                        <span
-                          className="text-xs px-1.5 py-0.5 rounded shrink-0"
+                          className="w-6 h-6 rounded-lg flex items-center justify-center text-[11px] font-bold shrink-0"
                           style={{
-                            background:
-                              p.status === 'out_of_stock'
-                                ? 'rgba(248,113,113,0.12)'
-                                : 'rgba(251,191,36,0.12)',
-                            color: p.status === 'out_of_stock' ? '#AA2739' : '#805100',
+                            background: index === 0 ? 'rgba(20,116,61,0.12)' : 'rgba(23,32,51,0.06)',
+                            color: index === 0 ? '#14743D' : 'var(--krahila-muted)',
                           }}
                         >
-                          {p.status === 'out_of_stock' ? '0' : p.stock}
+                          {index + 1}
                         </span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <div
-                          className="w-1 h-1 rounded-full"
-                          style={{ background: org?.accent ?? '#5D46B4' }}
-                        />
-                        <span className="text-[10px]" style={{ color: 'var(--krahila-muted)' }}>
-                          {org?.shortName ?? p.org} · SKU: {p.sku}
-                        </span>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-start justify-between gap-2 mb-1">
+                            <span
+                              className="text-xs font-medium leading-tight truncate"
+                              style={{ color: 'var(--krahila-ink)' }}
+                            >
+                              {p.name}
+                            </span>
+                            <span
+                              className="text-xs px-1.5 py-0.5 rounded shrink-0 font-mono"
+                              style={{ background: 'rgba(20,116,61,0.10)', color: '#14743D' }}
+                            >
+                              {p.sales.toLocaleString()} sold
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <div
+                              className="w-1 h-1 rounded-full"
+                              style={{ background: org?.accent ?? '#5D46B4' }}
+                            />
+                            <span className="text-[10px]" style={{ color: 'var(--krahila-muted)' }}>
+                              {org?.shortName ?? p.org} · {fmt(p.sales * p.price)}
+                            </span>
+                          </div>
+                        </div>
                       </div>
                     </button>
                   )
@@ -1365,97 +1389,29 @@ export default function SuperAdminDashboard({
           </div>
         </div>
 
-        {/* Organization cards */}
-        <div>
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="font-semibold text-sm" style={{ color: 'var(--krahila-ink)' }}>
-              Organizations at a Glance
-            </h3>
-            <button
-              type="button"
-              onClick={onOrganizations}
-              className="flex items-center gap-1 text-xs"
-              style={{ color: '#5D46B4' }}
-            >
-              View all <ArrowUpRight size={12} />
-            </button>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {data.organizations.map((org) => {
-              const orgTx = realTransactions.filter(
-                (t) => t.org === org.id && t.status === 'completed',
-              )
-              const orgSales = orgTx.reduce((s, t) => s + t.total, 0)
-              const orgProducts = data.products.filter((p) => p.org === org.id).length
-              const orgCustomers = data.customers.filter((c) => c.org === org.id).length
-              const orgLowStock = data.products.filter(
-                (p) => p.org === org.id && (p.status === 'low_stock' || p.status === 'out_of_stock'),
-              ).length
-
-              return (
-                <button
-                  type="button"
-                  key={org.id}
-                  onClick={() => onSelectOrg(org.id)}
-                  className="p-5 rounded-2xl text-left transition-all group"
-                  style={{
-                    background: 'var(--krahila-panel)',
-                    border: '1px solid rgba(23,32,51,0.06)',
-                    opacity: org.status === 'inactive' ? 0.6 : 1,
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.borderColor = org.accentRing
-                    e.currentTarget.style.background = `${org.accent}08`
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.borderColor = 'rgba(23,32,51,0.06)'
-                    e.currentTarget.style.background = 'var(--krahila-panel)'
-                  }}
-                >
-                  <div className="flex items-center justify-between mb-2">
-                    <div className="flex items-center gap-2">
-                      <div className="w-2 h-2 rounded-full" style={{ background: org.accent }} />
-                      <span className="font-semibold text-sm" style={{ color: 'var(--krahila-ink)' }}>
-                        {org.name}
-                      </span>
-                    </div>
-                    <ChevronRight size={14} style={{ color: 'var(--krahila-muted)' }} />
-                  </div>
-                  <p className="text-[11px] mb-3" style={{ color: 'var(--krahila-muted)' }}>
-                    Lead: {org.leadName}
-                    {org.status === 'inactive' ? ' · Inactive' : ''}
-                  </p>
-                  <div className="font-mono text-2xl font-semibold mb-1" style={{ color: org.accent }}>
-                    {fmt(orgSales)}
-                  </div>
-                  <p className="text-xs mb-4" style={{ color: 'var(--krahila-muted)' }}>
-                    Sales (completed)
-                  </p>
-                  <div className="grid grid-cols-3 gap-3">
-                    {[
-                      { label: 'Products', v: orgProducts },
-                      { label: 'Customers', v: orgCustomers },
-                      { label: 'Alerts', v: orgLowStock },
-                    ].map((s) => (
-                      <div key={s.label}>
-                        <div
-                          className="font-mono font-semibold text-sm"
-                          style={{ color: 'var(--krahila-ink)' }}
-                        >
-                          {s.v}
-                        </div>
-                        <div className="text-[10px]" style={{ color: 'var(--krahila-muted)' }}>
-                          {s.label}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </button>
-              )
-            })}
-          </div>
-        </div>
+        <ActiveOrganizationsSection
+          data={data}
+          onSelectOrg={(org) => onSelectOrg(org)}
+          onRefresh={onRefresh}
+          onToast={onToast}
+          onUnauthorized={onUnauthorized}
+        />
       </main>
+      {listModal && (
+        <CombinedListModal
+          kind={listModal}
+          customers={periodCustomers}
+          products={data.products}
+          organizations={data.organizations}
+          periodLabel={selectedPeriodLabel}
+          fmt={fmt}
+          onClose={() => setListModal(null)}
+          onOpenRecord={(org, section, id) => {
+            setListModal(null)
+            onSelectOrg(org, section, id)
+          }}
+        />
+      )}
     </div>
   )
 }
