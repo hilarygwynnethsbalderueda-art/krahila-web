@@ -45,8 +45,8 @@ export async function getOrgPgPool(
   const db = drizzle({
     connection: {
       connectionString,
-      max: 2,
-      idleTimeoutMillis: 15_000,
+      max: 1,
+      idleTimeoutMillis: 5_000,
       connectionTimeoutMillis: 15_000,
       allowExitOnIdle: true,
       ...(isLocal ? {} : { ssl: { rejectUnauthorized: false } }),

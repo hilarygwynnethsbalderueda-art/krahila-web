@@ -35,8 +35,8 @@ export default buildConfig({
   db: postgresAdapter({
     pool: {
       connectionString: databaseUrl,
-      max: 5,
-      idleTimeoutMillis: 20_000,
+      max: 2,
+      idleTimeoutMillis: 10_000,
       connectionTimeoutMillis: 20_000,
       allowExitOnIdle: true,
       ...(databaseUrl && !isLocalDb ? { ssl: { rejectUnauthorized: false } } : {}),

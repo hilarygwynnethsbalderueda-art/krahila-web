@@ -1,10 +1,15 @@
 import { appAuth } from '@backend/lib/app-auth'
-import { getOrgSyncSources, getSyncStatusList, syncAllOrganizations } from '@backend/sync'
+import {
+  closeAllOrgPools,
+  getOrgSyncSources,
+  getSyncStatusList,
+  syncAllOrganizations,
+} from '@backend/sync'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
-const MIN_INTERVAL_MS = 20_000
+const MIN_INTERVAL_MS = 45_000
 
 const globalThrottle = globalThis as unknown as {
   __krahilaLastRefreshSyncAt?: number
@@ -75,5 +80,7 @@ export async function POST(request: Request) {
       { ok: false, error: message },
       { status: 500, headers: { 'Cache-Control': 'no-store' } },
     )
+  } finally {
+    await closeAllOrgPools().catch(() => {})
   }
 }
