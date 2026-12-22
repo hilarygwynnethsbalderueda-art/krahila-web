@@ -256,10 +256,13 @@ export default function SuperAdminDashboard({
     [data.products],
   )
 
-  const recentTx = useMemo(
-    () => [...realTransactions].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8),
-    [realTransactions],
-  )
+  const recentTx = useMemo(() => {
+    const todayIso = new Date().toISOString().slice(0, 10)
+    return realTransactions
+      .filter((t) => !t.date || t.date <= todayIso)
+      .sort((a, b) => b.date.localeCompare(a.date) || b.orderNumber.localeCompare(a.orderNumber))
+      .slice(0, 8)
+  }, [realTransactions])
 
   const salesByOrg = useMemo(
     () =>
