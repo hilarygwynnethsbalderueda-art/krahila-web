@@ -40,14 +40,43 @@ export default function App({ initialData, userEmail }: Props) {
     router.refresh()
   }, [router])
 
-  // Keep the dashboard automatically refreshed as background org sync updates the database
+  // Automatically sync new store customers/orders from external org DBs into the central DB
+  // on initial load, when returning to the tab, and every 60s while visible (works on Vercel serverless too).
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        router.refresh()
+    let cancelled = false
+    const syncAndRefresh = async () => {
+      if (document.visibilityState !== 'visible') return
+      try {
+        const res = await fetch('/api/sync/refresh', {
+          method: 'POST',
+          credentials: 'same-origin',
+        })
+        if (!cancelled && res.ok) {
+          const json = (await res.json()) as { changed?: number }
+          if ((json.changed ?? 0) > 0) {
+            router.refresh()
+          }
+        }
+      } catch {
+        // ignore transient network errors; next poll will retry
       }
+    }
+
+    void syncAndRefresh()
+    const timer = window.setInterval(() => {
+      void syncAndRefresh()
     }, 60_000)
-    return () => window.clearInterval(timer)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void syncAndRefresh()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [router])
 
   const handleUnauthorized = useCallback(() => {

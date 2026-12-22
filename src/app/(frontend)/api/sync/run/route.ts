@@ -7,6 +7,7 @@ import {
 } from '@backend/sync'
 
 export const dynamic = 'force-dynamic'
+export const maxDuration = 60
 
 async function handleSyncRun(request: Request) {
   const auth = verifySyncRequestAuth(request)
