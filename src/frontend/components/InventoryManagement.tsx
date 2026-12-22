@@ -363,18 +363,29 @@ export default function InventoryManagement({
                 }}
               >
                 <div className="flex items-start justify-between mb-3">
-                  <div className="flex-1 mr-2 min-w-0">
-                    <div
-                      className="text-sm font-medium truncate"
-                      style={{ color: 'var(--krahila-ink)' }}
-                    >
-                      {p.name}
-                    </div>
-                    <div
-                      className="text-[10px] font-mono mt-0.5"
-                      style={{ color: 'var(--krahila-muted)' }}
-                    >
-                      {p.sku} · {p.category}
+                  <div className="flex items-center gap-2.5 flex-1 mr-2 min-w-0">
+                    {p.imageUrl && (
+                      <img
+                        src={p.imageUrl}
+                        alt={p.name}
+                        loading="lazy"
+                        className="w-10 h-10 rounded-xl object-cover shrink-0"
+                        style={{ border: '1px solid rgba(23,32,51,0.08)' }}
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div
+                        className="text-sm font-medium truncate"
+                        style={{ color: 'var(--krahila-ink)' }}
+                      >
+                        {p.name}
+                      </div>
+                      <div
+                        className="text-[10px] font-mono mt-0.5"
+                        style={{ color: 'var(--krahila-muted)' }}
+                      >
+                        {p.sku} · {p.category}
+                      </div>
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">

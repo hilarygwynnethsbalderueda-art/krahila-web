@@ -340,7 +340,27 @@ export default function CombinedListModal({
                             className="cursor-pointer hover:bg-black/[0.03]"
                             style={{ borderTop: '1px solid rgba(23,32,51,0.05)' }}
                           >
-                            <td className={`${tdClass} font-medium`}>{p.name}</td>
+                            <td className={`${tdClass} font-medium`}>
+                              <div className="flex items-center gap-2.5">
+                                {p.imageUrl ? (
+                                  <img
+                                    src={p.imageUrl}
+                                    alt={p.name}
+                                    loading="lazy"
+                                    className="w-8 h-8 rounded-lg object-cover shrink-0"
+                                    style={{ border: '1px solid rgba(23,32,51,0.08)' }}
+                                  />
+                                ) : (
+                                  <div
+                                    className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+                                    style={{ background: 'rgba(54,86,172,0.1)' }}
+                                  >
+                                    <Package size={13} style={{ color: '#3656AC' }} />
+                                  </div>
+                                )}
+                                <span>{p.name}</span>
+                              </div>
+                            </td>
                             <td className={tdClass}>{orgCell(p.org)}</td>
                             <td className={`${tdClass} font-mono`} style={{ color: 'var(--krahila-muted)' }}>
                               {p.sku}

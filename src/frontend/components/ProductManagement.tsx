@@ -309,12 +309,22 @@ export default function ProductManagement({
                     >
                       <td className="px-4 py-3.5">
                         <div className="flex items-center gap-2.5">
-                          <div
-                            className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
-                            style={{ background: config.accentMuted }}
-                          >
-                            <Package size={12} style={{ color: config.accent }} />
-                          </div>
+                          {p.imageUrl ? (
+                            <img
+                              src={p.imageUrl}
+                              alt={p.name}
+                              loading="lazy"
+                              className="w-9 h-9 rounded-lg object-cover shrink-0"
+                              style={{ border: '1px solid rgba(23,32,51,0.08)' }}
+                            />
+                          ) : (
+                            <div
+                              className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
+                              style={{ background: config.accentMuted }}
+                            >
+                              <Package size={14} style={{ color: config.accent }} />
+                            </div>
+                          )}
                           <div>
                             <div className="font-medium" style={{ color: 'var(--krahila-ink)' }}>
                               {p.name}

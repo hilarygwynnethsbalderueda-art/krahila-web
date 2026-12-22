@@ -25,31 +25,46 @@ function buildCsv(
   fmtMoney: (n: number) => string,
   generatedAt: string,
 ): string {
+  const monthlyTotal = summary.monthlySeries.reduce((s, m) => s + m.sales, 0)
+  const totalStatusCount = summary.statusDistribution.reduce((s, st) => s + st.count, 0)
+  const topUnitsTotal = summary.topProducts.reduce((s, p) => s + p.sales, 0)
+  const topSalesTotal = summary.topProducts.reduce((s, p) => s + p.salesAmount, 0)
+
   const rows: string[][] = [
-    ['Krahila Management System — Business Report'],
-    ['Scope', title],
-    ['Period', summary.periodLabel],
-    ['Generated', generatedAt],
+    ['KRAHILA MANAGEMENT SYSTEM', 'EXECUTIVE BUSINESS REPORT'],
+    ['Report Title', title],
+    ['Reporting Period', summary.periodLabel],
+    ['Generated On', generatedAt],
     [],
-    ['KPI', 'Value'],
-    ['Total Sales', fmtMoney(summary.totalSales)],
-    ['Completed Orders', String(summary.completedOrders)],
-    ['Pending Orders', String(summary.pendingOrders)],
-    ['Average Order Value', fmtMoney(summary.avgOrderValue)],
-    ['Unique Customers', String(summary.uniqueCustomers)],
-    ['Active Customers', String(summary.activeCustomers)],
-    ['Total Products', String(summary.totalProducts)],
-    ['Active Products', String(summary.activeProducts)],
-    ['Refund Rate', `${summary.refundRate}%`],
+    ['1. KEY PERFORMANCE INDICATORS'],
+    ['Metric', 'Value', 'Notes'],
+    ['Total Sales', fmtMoney(summary.totalSales), summary.periodLabel],
+    ['Completed Orders', String(summary.completedOrders), `${summary.pendingOrders} pending`],
+    ['Average Order Value', fmtMoney(summary.avgOrderValue), 'Completed customer orders'],
+    ['Customers', String(summary.uniqueCustomers), `${summary.activeCustomers} active`],
+    ['Products', String(summary.totalProducts), `${summary.activeProducts} active`],
+    ['Refund Rate', `${summary.refundRate}%`, `${summary.totalTransactions} total orders`],
     [],
-    ['Monthly Sales', 'Month Key', 'Sales'],
+    ['2. MONTHLY SALES BREAKDOWN'],
+    ['Month', 'Period Key', 'Sales'],
     ...summary.monthlySeries.map((m) => [m.month, m.monthKey, fmtMoney(m.sales)]),
+    ['TOTAL', `${summary.monthlySeries.length} months`, fmtMoney(monthlyTotal)],
     [],
-    ['Top Products', 'SKU', 'Units Sold', 'Est. Sales'],
-    ...summary.topProducts.map((p) => [p.name, p.sku, String(p.sales), fmtMoney(p.salesAmount)]),
+    ['3. TOP SELLING PRODUCTS'],
+    ['Rank', 'Product Name', 'SKU', 'Units Sold', 'Est. Sales'],
+    ...summary.topProducts.map((p, i) => [
+      `#${i + 1}`,
+      p.name,
+      p.sku,
+      String(p.sales),
+      fmtMoney(p.salesAmount),
+    ]),
+    ['TOTAL', `${summary.topProducts.length} top products`, '', String(topUnitsTotal), fmtMoney(topSalesTotal)],
     [],
-    ['Order Status', 'Count', 'Share'],
+    ['4. ORDER STATUS DISTRIBUTION'],
+    ['Status', 'Orders', 'Share'],
     ...summary.statusDistribution.map((s) => [s.status, String(s.count), `${s.pct}%`]),
+    ['TOTAL', String(totalStatusCount), '100%'],
   ]
   return rows.map((row) => row.map(csvCell).join(',')).join('\r\n')
 }
@@ -63,21 +78,55 @@ async function buildPdf(
   const pdfDoc = await PDFDocument.create()
   const font = await pdfDoc.embedFont(StandardFonts.Helvetica)
   const bold = await pdfDoc.embedFont(StandardFonts.HelveticaBold)
+  const serifBold = await pdfDoc.embedFont(StandardFonts.TimesRomanBold)
 
-  let page = pdfDoc.addPage([595.28, 841.89]) // A4
-  const { width, height } = page.getSize()
-  const margin = 44
-  let y = height - margin
+  const pageWidth = 595.28 // A4
+  const pageHeight = 841.89
+  const margin = 42
+  const contentWidth = pageWidth - margin * 2
 
+  // Editorial palette
+  const paper = rgb(0.992, 0.99, 0.986)
+  const headerBg = rgb(0.96, 0.953, 0.985)
+  const cardBg = rgb(0.978, 0.98, 0.99)
+  const tableHeaderBg = rgb(0.945, 0.94, 0.978)
+  const zebraBg = rgb(0.984, 0.986, 0.994)
   const ink = rgb(0.09, 0.13, 0.2)
-  const muted = rgb(0.35, 0.4, 0.48)
-  const accent = rgb(0.36, 0.27, 0.71)
-  const line = rgb(0.88, 0.9, 0.93)
+  const muted = rgb(0.4, 0.45, 0.53)
+  const subtle = rgb(0.55, 0.59, 0.66)
+  const accent = rgb(0.365, 0.275, 0.706) // #5D46B4
+  const emerald = rgb(0.078, 0.455, 0.239) // #14743D
+  const rose = rgb(0.659, 0.216, 0.357) // #A8375B
+  const cobalt = rgb(0.212, 0.337, 0.675) // #3656AC
+  const teal = rgb(0.059, 0.463, 0.431) // #0F766E
+  const amber = rgb(0.573, 0.314, 0.02) // #925005
+  const border = rgb(0.88, 0.895, 0.925)
+  const white = rgb(1, 1, 1)
+
+  const safeText = (text: string) =>
+    text
+      .replace(/₱/g, 'PHP ')
+      .replace(/[—–]/g, '-')
+      .replace(/[^\x20-\x7E]/g, ' ')
+
+  const pages: ReturnType<typeof pdfDoc.addPage>[] = []
+  const addNewPage = () => {
+    const p = pdfDoc.addPage([pageWidth, pageHeight])
+    // Soft warm paper background
+    p.drawRectangle({ x: 0, y: 0, width: pageWidth, height: pageHeight, color: paper })
+    // Top purple editorial accent stripe
+    p.drawRectangle({ x: 0, y: pageHeight - 6, width: pageWidth, height: 6, color: accent })
+    pages.push(p)
+    return p
+  }
+
+  let page = addNewPage()
+  let y = pageHeight - margin
 
   const ensureSpace = (needed: number) => {
-    if (y - needed < margin) {
-      page = pdfDoc.addPage([595.28, 841.89])
-      y = height - margin
+    if (y - needed < margin + 32) {
+      page = addNewPage()
+      y = pageHeight - margin - 10
     }
   }
 
@@ -85,119 +134,296 @@ async function buildPdf(
     text: string,
     x: number,
     yPos: number,
-    size = 10,
-    isBold = false,
+    size = 9.5,
+    weight: 'regular' | 'bold' | 'serif' = 'regular',
     color = ink,
   ) => {
-    // Replace peso sign with ASCII PHP and strip characters unsupported by WinAnsi StandardFonts
-    const safe = text.replace(/₱/g, 'PHP ').replace(/[^\x20-\x7E]/g, '-')
-    page.drawText(safe, {
-      x,
-      y: yPos,
-      size,
-      font: isBold ? bold : font,
-      color,
-    })
+    const activeFont = weight === 'serif' ? serifBold : weight === 'bold' ? bold : font
+    page.drawText(safeText(text), { x, y: yPos, size, font: activeFont, color })
   }
 
-  // Header
-  drawText('KRAHILA MANAGEMENT SYSTEM', margin, y, 9, true, accent)
-  y -= 20
-  drawText(title, margin, y, 18, true, ink)
-  y -= 16
-  drawText(`Period: ${summary.periodLabel}   |   Generated: ${generatedAt}`, margin, y, 9, false, muted)
-  y -= 14
-  page.drawLine({ start: { x: margin, y }, end: { x: width - margin, y }, thickness: 1, color: line })
-  y -= 22
+  const drawRightText = (
+    text: string,
+    rightX: number,
+    yPos: number,
+    size = 9.5,
+    weight: 'regular' | 'bold' = 'regular',
+    color = ink,
+  ) => {
+    const s = safeText(text)
+    const activeFont = weight === 'bold' ? bold : font
+    const w = activeFont.widthOfTextAtSize(s, size)
+    page.drawText(s, { x: rightX - w, y: yPos, size, font: activeFont, color })
+  }
 
-  // KPI Grid
-  drawText('Key Performance Indicators', margin, y, 12, true, ink)
-  y -= 16
-  const kpis: Array<[string, string]> = [
-    ['Total Sales', fmtMoney(summary.totalSales)],
-    ['Completed Orders', String(summary.completedOrders)],
-    ['Average Order Value', fmtMoney(summary.avgOrderValue)],
-    ['Customers (Active)', `${summary.uniqueCustomers} (${summary.activeCustomers})`],
-    ['Products (Active)', `${summary.totalProducts} (${summary.activeProducts})`],
-    ['Refund Rate', `${summary.refundRate}%`],
+  const drawSectionHeading = (num: string, label: string) => {
+    ensureSpace(46)
+    page.drawRectangle({ x: margin, y: y - 3, width: 3, height: 14, color: accent })
+    drawText(`${num}  ${label.toUpperCase()}`, margin + 10, y, 9.5, 'bold', accent)
+    page.drawLine({
+      start: { x: margin, y: y - 9 },
+      end: { x: widthMinusMargin(), y: y - 9 },
+      thickness: 0.6,
+      color: border,
+    })
+    y -= 24
+  }
+
+  const widthMinusMargin = () => pageWidth - margin
+
+  // ── Header Banner Card ──
+  const bannerHeight = 86
+  const bannerY = y - bannerHeight
+  page.drawRectangle({
+    x: margin,
+    y: bannerY,
+    width: contentWidth,
+    height: bannerHeight,
+    color: headerBg,
+    borderColor: border,
+    borderWidth: 0.8,
+  })
+  // Brand Monogram Badge
+  page.drawRectangle({
+    x: margin + 16,
+    y: bannerY + bannerHeight - 40,
+    width: 26,
+    height: 26,
+    color: accent,
+  })
+  drawText('K', margin + 24.5, bannerY + bannerHeight - 31, 13, 'bold', white)
+
+  drawText('KRAHILA MANAGEMENT SYSTEM', margin + 50, bannerY + bannerHeight - 25, 8.5, 'bold', accent)
+  drawText(title, margin + 50, bannerY + bannerHeight - 45, 16, 'serif', ink)
+  drawText(
+    `Period: ${summary.periodLabel}   |   Generated: ${generatedAt}`,
+    margin + 50,
+    bannerY + 14,
+    8.5,
+    'regular',
+    muted,
+  )
+  y = bannerY - 22
+
+  // ── 1. Executive KPI Cards (3x2 grid) ──
+  drawSectionHeading('01', 'Key Performance Indicators')
+  const kpiCards: Array<{ label: string; value: string; sub: string; bar: ReturnType<typeof rgb> }> = [
+    {
+      label: 'TOTAL SALES',
+      value: fmtMoney(summary.totalSales),
+      sub: summary.periodLabel,
+      bar: accent,
+    },
+    {
+      label: 'COMPLETED ORDERS',
+      value: String(summary.completedOrders),
+      sub: `${summary.pendingOrders} pending`,
+      bar: emerald,
+    },
+    {
+      label: 'AVG ORDER VALUE',
+      value: fmtMoney(summary.avgOrderValue),
+      sub: 'Completed orders',
+      bar: cobalt,
+    },
+    {
+      label: 'CUSTOMERS',
+      value: String(summary.uniqueCustomers),
+      sub: `${summary.activeCustomers} active`,
+      bar: rose,
+    },
+    {
+      label: 'PRODUCTS',
+      value: String(summary.totalProducts),
+      sub: `${summary.activeProducts} active`,
+      bar: teal,
+    },
+    {
+      label: 'REFUND RATE',
+      value: `${summary.refundRate}%`,
+      sub: `${summary.totalTransactions} orders`,
+      bar: amber,
+    },
   ]
 
-  for (let i = 0; i < kpis.length; i += 2) {
-    ensureSpace(22)
-    const [l1, v1] = kpis[i]
-    drawText(l1, margin, y, 9, false, muted)
-    drawText(v1, margin + 120, y, 10, true, ink)
-    if (kpis[i + 1]) {
-      const [l2, v2] = kpis[i + 1]
-      drawText(l2, margin + 260, y, 9, false, muted)
-      drawText(v2, margin + 380, y, 10, true, ink)
+  const cardGap = 10
+  const cardW = (contentWidth - cardGap * 2) / 3
+  const cardH = 54
+
+  for (let rowIdx = 0; rowIdx < 2; rowIdx++) {
+    ensureSpace(cardH + 12)
+    for (let colIdx = 0; colIdx < 3; colIdx++) {
+      const card = kpiCards[rowIdx * 3 + colIdx]
+      const cx = margin + colIdx * (cardW + cardGap)
+      const cy = y - cardH
+      page.drawRectangle({
+        x: cx,
+        y: cy,
+        width: cardW,
+        height: cardH,
+        color: cardBg,
+        borderColor: border,
+        borderWidth: 0.7,
+      })
+      page.drawRectangle({ x: cx, y: cy, width: 3, height: cardH, color: card.bar })
+      drawText(card.label, cx + 11, cy + cardH - 15, 7, 'bold', muted)
+      drawText(card.value, cx + 11, cy + 20, 12.5, 'bold', ink)
+      drawText(card.sub, cx + 11, cy + 7, 7.5, 'regular', subtle)
     }
-    y -= 18
+    y -= cardH + cardGap
   }
 
   y -= 10
-  // Monthly Sales Table
-  ensureSpace(40)
-  drawText('Monthly Sales Breakdown', margin, y, 12, true, ink)
-  y -= 16
-  drawText('Month', margin, y, 9, true, muted)
-  drawText('Period Key', margin + 120, y, 9, true, muted)
-  drawText('Sales', margin + 260, y, 9, true, muted)
-  y -= 8
-  page.drawLine({ start: { x: margin, y }, end: { x: width - margin, y }, thickness: 0.7, color: line })
-  y -= 14
+
+  // ── 2. Monthly Sales Breakdown ──
+  drawSectionHeading('02', 'Monthly Sales Breakdown')
+  const colM1 = margin + 10
+  const colM2 = margin + 105
+  const colMBar = margin + 205
+  const maxBarW = 165
+  const colMRight = widthMinusMargin() - 10
+
+  // Table header
+  page.drawRectangle({ x: margin, y: y - 6, width: contentWidth, height: 20, color: tableHeaderBg })
+  drawText('MONTH', colM1, y, 7.5, 'bold', muted)
+  drawText('PERIOD', colM2, y, 7.5, 'bold', muted)
+  drawText('RELATIVE VOLUME', colMBar, y, 7.5, 'bold', muted)
+  drawRightText('SALES', colMRight, y, 7.5, 'bold', muted)
+  y -= 22
 
   if (summary.monthlySeries.length === 0) {
-    drawText('No monthly sales records in this period.', margin, y, 9, false, muted)
-    y -= 16
+    drawText('No monthly sales records in this period.', colM1, y, 9, 'regular', muted)
+    y -= 20
   } else {
-    for (const row of summary.monthlySeries) {
-      ensureSpace(18)
-      drawText(row.month, margin, y, 9, false, ink)
-      drawText(row.monthKey, margin + 120, y, 9, false, muted)
-      drawText(fmtMoney(row.sales), margin + 260, y, 9, true, ink)
-      y -= 15
-    }
+    const maxSale = Math.max(1, ...summary.monthlySeries.map((r) => r.sales))
+    const totalMonthly = summary.monthlySeries.reduce((s, r) => s + r.sales, 0)
+    summary.monthlySeries.forEach((row, idx) => {
+      ensureSpace(20)
+      if (idx % 2 === 1) {
+        page.drawRectangle({ x: margin, y: y - 5, width: contentWidth, height: 18, color: zebraBg })
+      }
+      drawText(row.month, colM1, y, 9, 'bold', ink)
+      drawText(row.monthKey, colM2, y, 8.5, 'regular', muted)
+      // Mini progress bar
+      page.drawRectangle({
+        x: colMBar,
+        y: y + 1,
+        width: maxBarW,
+        height: 5,
+        color: border,
+      })
+      const barW = Math.max(2, (row.sales / maxSale) * maxBarW)
+      page.drawRectangle({ x: colMBar, y: y + 1, width: barW, height: 5, color: accent })
+      drawRightText(fmtMoney(row.sales), colMRight, y, 9, 'bold', ink)
+      y -= 18
+    })
+    ensureSpace(24)
+    page.drawLine({
+      start: { x: margin, y: y + 12 },
+      end: { x: widthMinusMargin(), y: y + 12 },
+      thickness: 0.8,
+      color: accent,
+    })
+    drawText('TOTAL', colM1, y - 2, 8.5, 'bold', accent)
+    drawText(`${summary.monthlySeries.length} months`, colM2, y - 2, 8.5, 'regular', muted)
+    drawRightText(fmtMoney(totalMonthly), colMRight, y - 2, 9.5, 'bold', accent)
+    y -= 22
   }
 
-  y -= 12
-  // Top Products Table
-  ensureSpace(40)
-  drawText('Top Products', margin, y, 12, true, ink)
-  y -= 16
-  drawText('Product', margin, y, 9, true, muted)
-  drawText('SKU', margin + 210, y, 9, true, muted)
-  drawText('Sold', margin + 330, y, 9, true, muted)
-  drawText('Est. Sales', margin + 400, y, 9, true, muted)
   y -= 8
-  page.drawLine({ start: { x: margin, y }, end: { x: width - margin, y }, thickness: 0.7, color: line })
-  y -= 14
+
+  // ── 3. Top Selling Products ──
+  drawSectionHeading('03', 'Top Selling Products')
+  const colP1 = margin + 10
+  const colP2 = margin + 42
+  const colP3 = margin + 250
+  const colP4 = margin + 365
+  const colPRight = widthMinusMargin() - 10
+
+  page.drawRectangle({ x: margin, y: y - 6, width: contentWidth, height: 20, color: tableHeaderBg })
+  drawText('#', colP1, y, 7.5, 'bold', muted)
+  drawText('PRODUCT', colP2, y, 7.5, 'bold', muted)
+  drawText('SKU', colP3, y, 7.5, 'bold', muted)
+  drawRightText('SOLD', colP4, y, 7.5, 'bold', muted)
+  drawRightText('EST. SALES', colPRight, y, 7.5, 'bold', muted)
+  y -= 22
 
   if (summary.topProducts.length === 0) {
-    drawText('No product sales data available.', margin, y, 9, false, muted)
-    y -= 16
+    drawText('No product sales data available.', colP1, y, 9, 'regular', muted)
+    y -= 20
   } else {
-    for (const p of summary.topProducts) {
-      ensureSpace(18)
-      drawText(p.name.slice(0, 34), margin, y, 9, false, ink)
-      drawText(p.sku, margin + 210, y, 9, false, muted)
-      drawText(String(p.sales), margin + 330, y, 9, false, ink)
-      drawText(fmtMoney(p.salesAmount), margin + 400, y, 9, true, ink)
-      y -= 15
-    }
+    summary.topProducts.forEach((p, idx) => {
+      ensureSpace(20)
+      if (idx % 2 === 1) {
+        page.drawRectangle({ x: margin, y: y - 5, width: contentWidth, height: 18, color: zebraBg })
+      }
+      drawText(`#${idx + 1}`, colP1, y, 8.5, 'bold', idx === 0 ? emerald : muted)
+      drawText(p.name.slice(0, 34), colP2, y, 9, 'bold', ink)
+      drawText(p.sku, colP3, y, 8.5, 'regular', muted)
+      drawRightText(String(p.sales), colP4, y, 9, 'regular', ink)
+      drawRightText(fmtMoney(p.salesAmount), colPRight, y, 9, 'bold', ink)
+      y -= 18
+    })
   }
 
-  y -= 12
-  // Order Status Distribution
-  ensureSpace(40)
-  drawText('Order Status Distribution', margin, y, 12, true, ink)
-  y -= 16
+  y -= 14
+
+  // ── 4. Order Status Distribution ──
+  drawSectionHeading('04', 'Order Status Distribution')
+  const statusBarX = margin + 120
+  const statusBarW = 240
   for (const st of summary.statusDistribution) {
-    ensureSpace(18)
-    drawText(st.status, margin, y, 9, false, ink)
-    drawText(`${st.count} orders (${st.pct}%)`, margin + 140, y, 9, false, muted)
-    y -= 15
+    ensureSpace(20)
+    const barColor =
+      st.status.toLowerCase() === 'completed'
+        ? emerald
+        : st.status.toLowerCase() === 'refunded'
+          ? rose
+          : st.status.toLowerCase() === 'pending'
+            ? amber
+            : cobalt
+    drawText(st.status, margin + 10, y, 9, 'bold', ink)
+    page.drawRectangle({ x: statusBarX, y: y + 1, width: statusBarW, height: 6, color: border })
+    if (st.pct > 0) {
+      page.drawRectangle({
+        x: statusBarX,
+        y: y + 1,
+        width: Math.max(3, (st.pct / 100) * statusBarW),
+        height: 6,
+        color: barColor,
+      })
+    }
+    drawRightText(`${st.count} orders (${st.pct}%)`, widthMinusMargin() - 10, y, 8.5, 'regular', muted)
+    y -= 18
   }
+
+  // ── Editorial Footer on every page ──
+  const totalPages = pages.length
+  pages.forEach((p, idx) => {
+    const footerY = 24
+    p.drawLine({
+      start: { x: margin, y: footerY + 12 },
+      end: { x: pageWidth - margin, y: footerY + 12 },
+      thickness: 0.6,
+      color: border,
+    })
+    p.drawText(safeText('Krahila Management System  |  Confidential Business Report'), {
+      x: margin,
+      y: footerY,
+      size: 7.5,
+      font,
+      color: subtle,
+    })
+    const pageLabel = `Page ${idx + 1} of ${totalPages}`
+    const pw = font.widthOfTextAtSize(pageLabel, 7.5)
+    p.drawText(pageLabel, {
+      x: pageWidth - margin - pw,
+      y: footerY,
+      size: 7.5,
+      font,
+      color: subtle,
+    })
+  })
 
   return pdfDoc.save()
 }

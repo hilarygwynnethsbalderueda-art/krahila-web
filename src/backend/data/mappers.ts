@@ -54,6 +54,43 @@ export function mapOrganizationDoc(doc: Record<string, unknown>): OrgConfig {
   }
 }
 
+const SOURCE_PRODUCT_IMAGES: Record<string, string> = {
+  'KRA-EY-201':
+    'https://aqofcddykevfnkeyhjkl.supabase.co/storage/v1/object/public/product-images/55e95932-13c1-4d39-bb07-bd0e9013179f/f943a02e-355e-4701-b821-48f39475ce9f.png',
+  'KRA-FC-201':
+    'https://aqofcddykevfnkeyhjkl.supabase.co/storage/v1/object/public/product-images/55e95932-13c1-4d39-bb07-bd0e9013179f/647a7a65-889e-43ce-863e-910f8d839fcc.png',
+}
+
+function resolveProductImage(
+  orgSlug: string,
+  sku: string,
+  name: string,
+  category: string,
+): string {
+  const direct = SOURCE_PRODUCT_IMAGES[sku.trim().toUpperCase()]
+  if (direct) return direct
+
+  const text = `${name} ${category}`.toLowerCase()
+  if (orgSlug === 'cosmetics') {
+    if (/lip/.test(text)) return '/products/cosmetics-lipstick.jpg'
+    if (/blush|brow|eye|palette/.test(text)) return '/products/cosmetics-blush.jpg'
+    return '/products/cosmetics-foundation.jpg'
+  }
+  if (orgSlug === 'clothing') {
+    if (/baby|romper|onesie|set/.test(text)) return '/products/clothing-baby.jpg'
+    if (/hoodie|knit|cashmere|sweater|fleece/.test(text)) return '/products/clothing-knit-hoodie.jpg'
+    if (/jacket|trench|coat|outerwear|denim|jean/.test(text)) return '/products/clothing-jacket.jpg'
+    return '/products/clothing-shirt.jpg'
+  }
+  if (orgSlug === 'shoes') {
+    if (/sneaker|runner|running|trainer|sport|athletic|skate|court|trail/.test(text)) {
+      return '/products/shoes-sneakers.jpg'
+    }
+    return '/products/shoes-casual.jpg'
+  }
+  return '/products/clothing-shirt.jpg'
+}
+
 export function mapProductDoc(
   doc: Record<string, unknown>,
   slugByOrgId: Map<string, string>,
@@ -82,7 +119,14 @@ export function mapProductDoc(
     createdAt: typeof doc.createdAt === 'string' ? doc.createdAt.slice(0, 10) : '',
     description: String(doc.description ?? ''),
     sales: Number(doc.salesCount ?? 0),
-    imageUrl: imageObj?.url ?? null,
+    imageUrl:
+      imageObj?.url ??
+      resolveProductImage(
+        orgSlug,
+        String(doc.sku ?? ''),
+        String(doc.name ?? ''),
+        String(doc.category ?? ''),
+      ),
     attributes: rawAttrs
       ? {
           batchId: (rawAttrs.batchId as string) || null,
