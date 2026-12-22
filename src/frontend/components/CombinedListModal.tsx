@@ -67,6 +67,11 @@ export default function CombinedListModal({
 
   const filteredCustomers = useMemo(() => {
     if (kind !== 'customers') return []
+    const recentDate = (c: Customer) => {
+      const last = /^\d{4}-\d{2}-\d{2}/.test(c.lastOrder) ? c.lastOrder.slice(0, 10) : ''
+      const joined = /^\d{4}-\d{2}-\d{2}/.test(c.joinedAt) ? c.joinedAt.slice(0, 10) : ''
+      return last > joined ? last : joined
+    }
     return customers
       .filter((c) => orgFilter === 'all' || c.org === orgFilter)
       .filter(
@@ -77,7 +82,7 @@ export default function CombinedListModal({
           (c.phone ?? '').toLowerCase().includes(q) ||
           (c.city ?? '').toLowerCase().includes(q),
       )
-      .sort((a, b) => a.name.localeCompare(b.name))
+      .sort((a, b) => recentDate(b).localeCompare(recentDate(a)) || a.name.localeCompare(b.name))
   }, [kind, customers, orgFilter, q])
 
   const filteredProducts = useMemo(() => {

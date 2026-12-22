@@ -451,12 +451,14 @@ async function fetchCosmeticsSnapshot(source: OrgSyncSource): Promise<Normalized
       if (cust.joinedAt && txDate < cust.joinedAt) cust.joinedAt = txDate
     }
 
-    if (txStatus === 'completed') {
-      cust.totalOrders += 1
-      cust.totalSpent = Math.round((cust.totalSpent + txTotal) * 100) / 100
+    if (txStatus !== 'cancelled' && txStatus !== 'refunded') {
       if (!cust.lastOrderAt || txDate > cust.lastOrderAt) {
         cust.lastOrderAt = txDate
       }
+    }
+    if (txStatus === 'completed') {
+      cust.totalOrders += 1
+      cust.totalSpent = Math.round((cust.totalSpent + txTotal) * 100) / 100
     }
 
     if (items.length > 0) {
@@ -675,12 +677,14 @@ async function fetchClothingSnapshot(source: OrgSyncSource): Promise<NormalizedO
       customerByEmail.set(email, cust)
     }
 
-    if (txStatus === 'completed') {
-      cust.totalOrders += 1
-      cust.totalSpent = Math.round((cust.totalSpent + txTotal) * 100) / 100
+    if (txStatus !== 'cancelled' && txStatus !== 'refunded') {
       if (!cust.lastOrderAt || txDate > cust.lastOrderAt) {
         cust.lastOrderAt = txDate
       }
+    }
+    if (txStatus === 'completed') {
+      cust.totalOrders += 1
+      cust.totalSpent = Math.round((cust.totalSpent + txTotal) * 100) / 100
     }
 
     let rawItems: ClothingOrderItemJson[] = []
@@ -1163,12 +1167,14 @@ async function fetchShoesSnapshot(source: OrgSyncSource): Promise<NormalizedOrgS
       custRemoteId = cust.remoteId
     }
 
-    if (txStatus === 'completed') {
-      cust.totalOrders += 1
-      cust.totalSpent = Math.round((cust.totalSpent + txTotal) * 100) / 100
+    if (txStatus !== 'cancelled' && txStatus !== 'refunded') {
       if (!cust.lastOrderAt || txDate > cust.lastOrderAt) {
         cust.lastOrderAt = txDate
       }
+    }
+    if (txStatus === 'completed') {
+      cust.totalOrders += 1
+      cust.totalSpent = Math.round((cust.totalSpent + txTotal) * 100) / 100
     }
 
     transactions.push({

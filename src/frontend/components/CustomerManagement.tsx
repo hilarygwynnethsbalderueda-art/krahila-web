@@ -51,15 +51,22 @@ export default function CustomerManagement({
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
-    return customers.filter((c) => {
-      const matchQ =
-        !q ||
-        c.name.toLowerCase().includes(q) ||
-        c.email.toLowerCase().includes(q) ||
-        c.city.toLowerCase().includes(q)
-      const matchTier = filterTier === 'all' || c.tier === filterTier
-      return matchQ && matchTier
-    })
+    const recentDate = (c: Customer) => {
+      const last = /^\d{4}-\d{2}-\d{2}/.test(c.lastOrder) ? c.lastOrder.slice(0, 10) : ''
+      const joined = /^\d{4}-\d{2}-\d{2}/.test(c.joinedAt) ? c.joinedAt.slice(0, 10) : ''
+      return last > joined ? last : joined
+    }
+    return customers
+      .filter((c) => {
+        const matchQ =
+          !q ||
+          c.name.toLowerCase().includes(q) ||
+          c.email.toLowerCase().includes(q) ||
+          c.city.toLowerCase().includes(q)
+        const matchTier = filterTier === 'all' || c.tier === filterTier
+        return matchQ && matchTier
+      })
+      .sort((a, b) => recentDate(b).localeCompare(recentDate(a)) || b.totalSpent - a.totalSpent)
   }, [customers, search, filterTier])
 
   const selectedCustomer: Customer | null = selected
