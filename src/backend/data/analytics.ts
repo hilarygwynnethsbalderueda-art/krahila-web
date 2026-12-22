@@ -62,7 +62,13 @@ export function filterTransactionsByPeriod(
   period: ReportPeriod,
   referenceDate: Date,
 ): Transaction[] {
-  if (period === 'all') return transactions
+  if (period === 'all') {
+    const endDate = new Date(
+      Date.UTC(referenceDate.getUTCFullYear(), referenceDate.getUTCMonth() + 1, 0),
+    )
+    const endIso = endDate.toISOString().slice(0, 10)
+    return transactions.filter((t) => t.date >= '2024-01-01' && t.date <= endIso)
+  }
   if (/^\d{4}$/.test(period)) {
     return transactions.filter((t) => t.date >= `${period}-01-01` && t.date <= `${period}-12-31`)
   }
@@ -117,6 +123,7 @@ export function filterCustomersByPeriod(
 export function buildMonthlySalesSeries(
   transactions: Transaction[],
   organizations: OrgConfig[],
+  includeAllMonths = false,
 ): {
   series: MonthlySale[]
   periodLabel: string
@@ -134,12 +141,15 @@ export function buildMonthlySalesSeries(
   }
 
   const sortedKeys = [...monthMap.keys()].sort()
-  const recentKeys = sortedKeys.slice(-12)
+  const recentKeys = includeAllMonths ? sortedKeys : sortedKeys.slice(-12)
+  const spansMultipleYears =
+    recentKeys.length > 1 && recentKeys[0].slice(0, 4) !== recentKeys[recentKeys.length - 1].slice(0, 4)
 
   const series: MonthlySale[] = recentKeys.map((mk) => {
-    const [, m] = mk.split('-').map(Number)
+    const [y, m] = mk.split('-').map(Number)
+    const shortMonth = MONTH_SHORT[(m ?? 1) - 1] ?? mk
     const entry: MonthlySale = {
-      month: MONTH_SHORT[(m ?? 1) - 1] ?? mk,
+      month: spansMultipleYears && y ? `${shortMonth} ${String(y).slice(-2)}` : shortMonth,
       monthKey: mk,
     }
     const bucket = monthMap.get(mk) ?? {}

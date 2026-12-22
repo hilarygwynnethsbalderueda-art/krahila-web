@@ -196,8 +196,13 @@ export default function SuperAdminDashboard({
   )
 
   const reportMonthlyData = useMemo(
-    () => buildMonthlySalesSeries(periodSalesTransactions, data.organizations),
-    [periodSalesTransactions, data.organizations],
+    () =>
+      buildMonthlySalesSeries(
+        periodSalesTransactions,
+        data.organizations,
+        reportPeriod === 'all',
+      ),
+    [periodSalesTransactions, data.organizations, reportPeriod],
   )
 
   const consolidatedPeriodSales = useMemo(
