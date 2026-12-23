@@ -1391,6 +1391,7 @@ export async function syncOrganization(
       }
 
       // 4. Transactions (bulk-update already-mapped transactions first for speed)
+      const activeTxCentralIds = new Set<string>()
       const pendingTxBulk: Array<{
         centralId: string
         mappingId: string
@@ -1433,6 +1434,7 @@ export async function syncOrganization(
         const fingerprint = computeFingerprint(payloadData)
         const mapping = mappings.get(`transactions:${tx.remoteId}`)
         if (!isFull && mapping && mapping.remoteUpdatedAt === fingerprint) {
+          activeTxCentralIds.add(mapping.centralId)
           continue
         } else if (centralPool && mapping) {
           pendingTxBulk.push({
@@ -1456,6 +1458,7 @@ export async function syncOrganization(
           )
           for (const item of pendingTxBulk) {
             if (updatedIds.has(item.centralId)) {
+              activeTxCentralIds.add(item.centralId)
               counts.transactions += 1
             } else {
               fallbackTx.push(item.tx)
@@ -1478,6 +1481,7 @@ export async function syncOrganization(
           mappings,
           isFull,
         )
+        if (res.centralId) activeTxCentralIds.add(res.centralId)
         if (res.changed) counts.transactions += 1
       }
 
@@ -1506,6 +1510,37 @@ export async function syncOrganization(
         },
         centralPool,
       )
+
+      // Clean up any orphaned unmapped transactions for this org (e.g. old seeded/removed orders)
+      if (centralPool && activeTxCentralIds.size > 0) {
+        try {
+          const activeTxIds = [...activeTxCentralIds]
+          const orphanTxRes = await centralPool.query<{ id: string }>(
+            `SELECT t.id::text AS id
+             FROM "transactions" t
+             WHERE t.organization_id = $1::uuid
+               AND NOT (t.id = ANY($2::uuid[]))`,
+            [centralOrgId, activeTxIds],
+          )
+          if (orphanTxRes.rows.length > 0) {
+            const orphanTxIds = orphanTxRes.rows.map((r) => r.id)
+            await centralPool
+              .query(`DELETE FROM "_transactions_v" WHERE "parent_id" = ANY($1::uuid[])`, [
+                orphanTxIds,
+              ])
+              .catch(() => {})
+            await centralPool.query(`DELETE FROM "transactions" WHERE id = ANY($1::uuid[])`, [
+              orphanTxIds,
+            ])
+            counts.deleted += orphanTxIds.length
+          }
+        } catch (err) {
+          console.warn(
+            `[sync:${orgSlug}] orphan transaction cleanup failed:`,
+            err instanceof Error ? err.message : err,
+          )
+        }
+      }
 
       // Clean up any orphaned unmapped customers for this org that have no transactions
       if (centralPool && customerIdMap.size > 0) {

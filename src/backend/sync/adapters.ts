@@ -689,8 +689,12 @@ async function fetchClothingSnapshot(source: OrgSyncSource): Promise<NormalizedO
 
   const customerByEmail = new Map<string, NormalizedCustomer>()
   const customerByName = new Map<string, NormalizedCustomer>()
+  const allCustomers: NormalizedCustomer[] = []
   for (const c of customerRows) {
-    const email = normalizeEmail(c.email, `cust-${c.id}`, orgSlug)
+    const baseEmail = normalizeEmail(c.email, `cust-${c.id}`, orgSlug)
+    const email = customerByEmail.has(baseEmail)
+      ? normalizeEmail('', `cust-${c.id}`, orgSlug)
+      : baseEmail
     const custObj: NormalizedCustomer = {
       remoteId: makeRemoteKey('c', email),
       customerCode: clip(c.id, 40),
@@ -705,11 +709,14 @@ async function fetchClothingSnapshot(source: OrgSyncSource): Promise<NormalizedO
       updatedAt: toIsoString(c.created_at),
     }
     customerByEmail.set(email, custObj)
+    allCustomers.push(custObj)
     const nameKey = custObj.name.trim().toLowerCase()
     if (nameKey && !customerByName.has(nameKey)) {
       customerByName.set(nameKey, custObj)
     }
   }
+
+  const fallbackOrderCustomer = allCustomers[0]
 
   const transactions: NormalizedTransaction[] = []
   for (const o of orderRows) {
@@ -727,7 +734,8 @@ async function fetchClothingSnapshot(source: OrgSyncSource): Promise<NormalizedO
     const orderNameKey = clip(o.customer_name, 120, '').trim().toLowerCase()
     let cust =
       customerByEmail.get(email) ??
-      (orderNameKey ? customerByName.get(orderNameKey) : undefined)
+      (orderNameKey ? customerByName.get(orderNameKey) : undefined) ??
+      fallbackOrderCustomer
     if (!cust) {
       cust = {
         remoteId: makeRemoteKey('c', email),
@@ -742,6 +750,7 @@ async function fetchClothingSnapshot(source: OrgSyncSource): Promise<NormalizedO
         updatedAt: toIsoString(o.created_at),
       }
       customerByEmail.set(email, cust)
+      allCustomers.push(cust)
       if (orderNameKey && !customerByName.has(orderNameKey)) {
         customerByName.set(orderNameKey, cust)
       }
@@ -1095,12 +1104,11 @@ async function fetchShoesSnapshot(source: OrgSyncSource): Promise<NormalizedOrgS
   const resolveShoesStatus = (
     saleNumber: string,
     saleStatus: string | null,
-    paymentStatus: string | null,
+    _paymentStatus: string | null,
   ): NormalizedTransaction['status'] => {
     const normalized = normalizeTxStatus(saleStatus)
     if (normalized !== 'pending') return normalized
-    const pay = String(paymentStatus ?? '').trim().toLowerCase()
-    if (pay === 'paid' || saleNumber.toUpperCase().startsWith('DEMO-')) {
+    if (saleNumber.toUpperCase().startsWith('DEMO-')) {
       return 'completed'
     }
     return 'pending'
@@ -1246,6 +1254,9 @@ async function fetchShoesSnapshot(source: OrgSyncSource): Promise<NormalizedOrgS
     let cust: NormalizedCustomer | undefined
     if (custRemoteId) {
       cust = [...customerByEmail.values()].find((c) => c.remoteId === custRemoteId)
+    }
+    if (!cust) {
+      cust = customerByEmail.values().next().value as NormalizedCustomer | undefined
     }
     if (!cust) {
       const walkinEmail = `walkin@shoes.krahila.local`
