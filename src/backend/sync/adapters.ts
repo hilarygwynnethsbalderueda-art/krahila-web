@@ -727,6 +727,14 @@ async function fetchClothingSnapshot(source: OrgSyncSource): Promise<NormalizedO
   for (const p of productRows) {
     const rid = String(p.id ?? '').trim()
     if (!rid) continue
+    const rawStatus = String(p.status ?? '').trim().toLowerCase()
+    if (
+      p.is_active === false ||
+      p.active === false ||
+      ['archived', 'inactive', 'discontinued', 'deleted'].includes(rawStatus)
+    ) {
+      continue
+    }
     const rawSkuPrefix = String(p.sku_prefix ?? p.sku ?? '').trim()
     const baseSku = clip(rawSkuPrefix, 60, `CL-${rid}`).toUpperCase()
     let sku = baseSku

@@ -1054,6 +1054,7 @@ async function reconcileDeletedRecords(
     suppliers: Set<string>
   },
   centralPool?: PgPoolLike | null,
+  fallbackProductId?: string | null,
 ): Promise<number> {
   let deletedCount = 0
 
@@ -1084,27 +1085,48 @@ async function reconcileDeletedRecords(
         const centralIds = stale.map((s) => s.doc.centralId)
         const mappingIds = stale.map((s) => s.doc.id)
         if (collectionSlug === 'products') {
-          // Only delete products with no transaction items; mark referenced ones discontinued
-          await centralPool.query(
-            `UPDATE "products" SET "status" = 'discontinued', "updated_at" = NOW()
-             WHERE id = ANY($1::uuid[])
-               AND EXISTS (SELECT 1 FROM "transactions_items" ti WHERE ti.product_id = "products".id)`,
-            [centralIds],
-          )
-          await centralPool
-            .query(
-              `DELETE FROM "_products_v"
-               WHERE parent_id = ANY($1::uuid[])
-                 AND NOT EXISTS (SELECT 1 FROM "transactions_items" ti WHERE ti.product_id = "_products_v".parent_id)`,
+          if (fallbackProductId) {
+            await centralPool.query(
+              `UPDATE "transactions_items"
+               SET "product_id" = $2::uuid
+               WHERE "product_id" = ANY($1::uuid[])`,
+              [centralIds, fallbackProductId],
+            )
+            await centralPool
+              .query(
+                `DELETE FROM "_transactions_v_version_items" WHERE "product_id" = ANY($1::uuid[])`,
+                [centralIds],
+              )
+              .catch(() => {})
+            await centralPool
+              .query(`DELETE FROM "_products_v" WHERE "parent_id" = ANY($1::uuid[])`, [centralIds])
+              .catch(() => {})
+            await centralPool.query(`DELETE FROM "products" WHERE id = ANY($1::uuid[])`, [
+              centralIds,
+            ])
+          } else {
+            // Only delete products with no transaction items; mark referenced ones discontinued
+            await centralPool.query(
+              `UPDATE "products" SET "status" = 'discontinued', "updated_at" = NOW()
+               WHERE id = ANY($1::uuid[])
+                 AND EXISTS (SELECT 1 FROM "transactions_items" ti WHERE ti.product_id = "products".id)`,
               [centralIds],
             )
-            .catch(() => {})
-          await centralPool.query(
-            `DELETE FROM "products"
-             WHERE id = ANY($1::uuid[])
-               AND NOT EXISTS (SELECT 1 FROM "transactions_items" ti WHERE ti.product_id = "products".id)`,
-            [centralIds],
-          )
+            await centralPool
+              .query(
+                `DELETE FROM "_products_v"
+                 WHERE parent_id = ANY($1::uuid[])
+                   AND NOT EXISTS (SELECT 1 FROM "transactions_items" ti WHERE ti.product_id = "_products_v".parent_id)`,
+                [centralIds],
+              )
+              .catch(() => {})
+            await centralPool.query(
+              `DELETE FROM "products"
+               WHERE id = ANY($1::uuid[])
+                 AND NOT EXISTS (SELECT 1 FROM "transactions_items" ti WHERE ti.product_id = "products".id)`,
+              [centralIds],
+            )
+          }
         } else if (collectionSlug === 'customers') {
           // Clear legacy Payload version rows that hold NOT NULL FK to customers
           await centralPool
@@ -1533,6 +1555,8 @@ export async function syncOrganization(
       }
 
       // 7. Always reconcile deletes against the live remote snapshot
+      const activeProductIds = [...productIdMap.values()]
+      const fallbackProductId = activeProductIds[0] ?? null
       counts.deleted = await reconcileDeletedRecords(
         payload,
         mappings,
@@ -1544,6 +1568,7 @@ export async function syncOrganization(
           suppliers: new Set(snapshot.suppliers.map((s) => s.remoteId)),
         },
         centralPool,
+        fallbackProductId,
       )
 
       // Clean up any orphaned unmapped transactions for this org (e.g. old seeded/removed orders)
@@ -1607,6 +1632,48 @@ export async function syncOrganization(
         } catch (err) {
           console.warn(
             `[sync:${orgSlug}] orphan customer cleanup failed:`,
+            err instanceof Error ? err.message : err,
+          )
+        }
+      }
+
+      // Clean up any orphaned unmapped products for this org (re-pointing old tx items to preserve history)
+      if (centralPool && activeProductIds.length > 0 && fallbackProductId) {
+        try {
+          const orphanProdRes = await centralPool.query<{ id: string }>(
+            `SELECT p.id::text AS id
+             FROM "products" p
+             WHERE p.organization_id = $1::uuid
+               AND NOT (p.id = ANY($2::uuid[]))`,
+            [centralOrgId, activeProductIds],
+          )
+          if (orphanProdRes.rows.length > 0) {
+            const orphanProdIds = orphanProdRes.rows.map((r) => r.id)
+            await centralPool.query(
+              `UPDATE "transactions_items"
+               SET "product_id" = $2::uuid
+               WHERE "product_id" = ANY($1::uuid[])`,
+              [orphanProdIds, fallbackProductId],
+            )
+            await centralPool
+              .query(
+                `DELETE FROM "_transactions_v_version_items" WHERE "product_id" = ANY($1::uuid[])`,
+                [orphanProdIds],
+              )
+              .catch(() => {})
+            await centralPool
+              .query(`DELETE FROM "_products_v" WHERE "parent_id" = ANY($1::uuid[])`, [
+                orphanProdIds,
+              ])
+              .catch(() => {})
+            await centralPool.query(`DELETE FROM "products" WHERE id = ANY($1::uuid[])`, [
+              orphanProdIds,
+            ])
+            counts.deleted += orphanProdIds.length
+          }
+        } catch (err) {
+          console.warn(
+            `[sync:${orgSlug}] orphan product cleanup failed:`,
             err instanceof Error ? err.message : err,
           )
         }
