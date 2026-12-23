@@ -105,10 +105,6 @@ export default function TransactionManagement({
     { label: 'Total Orders', value: txs.length },
     { label: 'Completed', value: completed.length },
     { label: 'Sales', value: fmt(totalSales) },
-    {
-      label: 'Avg. Order',
-      value: completed.length ? fmt(totalSales / completed.length) : fmt(0),
-    },
   ]
 
   const productById = useMemo(
@@ -247,7 +243,7 @@ export default function TransactionManagement({
         </div>
       )}
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {stats.map((s) => (
           <div
             key={s.label}

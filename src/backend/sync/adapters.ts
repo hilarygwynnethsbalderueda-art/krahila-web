@@ -133,8 +133,23 @@ function normalizeTxStatus(
 ): 'completed' | 'pending' | 'processing' | 'refunded' | 'cancelled' {
   const s = String(raw ?? '').trim().toLowerCase()
   if (['completed', 'delivered', 'paid', 'fulfilled', 'done'].includes(s)) return 'completed'
-  if (['cancelled', 'canceled', 'void', 'voided'].includes(s)) return 'cancelled'
-  if (['refunded', 'returned', 'return'].includes(s)) return 'refunded'
+  if (
+    ['cancelled', 'canceled', 'void', 'voided', 'failed', 'rejected', 'declined', 'draft', 'unpaid'].includes(s) ||
+    s.includes('cancel') ||
+    s.includes('void') ||
+    s.includes('fail') ||
+    s.includes('reject') ||
+    s.includes('declin')
+  ) {
+    return 'cancelled'
+  }
+  if (
+    ['refunded', 'returned', 'return'].includes(s) ||
+    s.includes('refund') ||
+    s.includes('return')
+  ) {
+    return 'refunded'
+  }
   if (['processing', 'shipped', 'in_transit', 'packing', 'confirmed', 'preparing'].includes(s)) {
     return 'processing'
   }
@@ -580,26 +595,24 @@ interface ClothingOrderItemJson {
 async function fetchClothingSnapshot(source: OrgSyncSource): Promise<NormalizedOrgSnapshot> {
   const { orgSlug, connectionString } = source
 
-  const [productRows, customerRows, orderRows, staffRows, supplierRows] = await Promise.all([
-    queryOrgDb<{
-      id: string
-      sku_prefix: string
-      name: string
-      category: string
-      price: string | number
-      description: string | null
-      material: string | null
-      sizes: string[] | null
-      colors: string[] | null
-      badge: string | null
-      created_at: string | Date | null
-    }>(
-      orgSlug,
-      connectionString,
-      `SELECT id, sku_prefix, name, category, price, description, material, sizes, colors, badge, created_at
-       FROM products ORDER BY created_at ASC`,
-    ),
-    queryOrgDb<{
+  const [productRows, inventoryRows, categoryRows, customerRows, orderRows, staffRows, supplierRows] =
+    await Promise.all([
+      queryOrgDb<Record<string, unknown>>(
+        orgSlug,
+        connectionString,
+        `SELECT * FROM products ORDER BY created_at ASC`,
+      ),
+      queryOrgDb<Record<string, unknown>>(
+        orgSlug,
+        connectionString,
+        `SELECT * FROM inventory`,
+      ).catch(() => []),
+      queryOrgDb<Record<string, unknown>>(
+        orgSlug,
+        connectionString,
+        `SELECT * FROM categories ORDER BY id ASC`,
+      ).catch(() => []),
+      queryOrgDb<{
       id: string
       name: string
       email: string
@@ -657,25 +670,107 @@ async function fetchClothingSnapshot(source: OrgSyncSource): Promise<NormalizedO
     ).catch(() => []),
   ])
 
+  type ClothingInvAgg = {
+    stock: number
+    minStock: number
+    sizes: Map<string, number>
+    colors: Set<string>
+  }
+  const invByProductId = new Map<string, ClothingInvAgg>()
+  const invBySku = new Map<string, ClothingInvAgg>()
+  const addInvRow = (map: Map<string, ClothingInvAgg>, key: string, qty: number, reorder: number, size: string, color: string) => {
+    if (!key) return
+    const entry = map.get(key) ?? {
+      stock: 0,
+      minStock: 0,
+      sizes: new Map<string, number>(),
+      colors: new Set<string>(),
+    }
+    entry.stock += qty
+    if (reorder > entry.minStock) entry.minStock = reorder
+    if (size) entry.sizes.set(size, (entry.sizes.get(size) ?? 0) + qty)
+    if (color) entry.colors.add(color)
+    map.set(key, entry)
+  }
+
+  for (const row of inventoryRows) {
+    const pid = String(row.product_id ?? '').trim()
+    const rawSku = String(row.sku ?? '').trim().toLowerCase()
+    const qty = Math.max(
+      0,
+      Math.trunc(toNumber(row.quantity ?? row.stock ?? row.stock_quantity ?? row.qty ?? row.on_hand, 0)),
+    )
+    const reorder = Math.max(
+      0,
+      Math.trunc(toNumber(row.reorder_level ?? row.min_stock ?? row.reorder_point, 0)),
+    )
+    const size = clip(row.size, 20)
+    const color = clip(row.color, 30)
+
+    if (pid) {
+      addInvRow(invByProductId, pid, qty, reorder, size, color)
+    }
+    if (rawSku) {
+      addInvRow(invBySku, rawSku, qty, reorder, size, color)
+      const skuBase = rawSku.split('-')[0]
+      if (skuBase && skuBase !== rawSku) {
+        addInvRow(invBySku, skuBase, qty, reorder, size, color)
+      }
+    }
+  }
+
   const productByRemoteId = new Map<string, NormalizedProduct>()
+  const productBySkuPrefix = new Map<string, NormalizedProduct>()
+  const productByName = new Map<string, NormalizedProduct>()
+  const usedSkus = new Set<string>()
+
   for (const p of productRows) {
-    const rid = String(p.id)
-    const sizeGrid = Array.isArray(p.sizes)
-      ? p.sizes.filter(Boolean).map((sz) => ({ size: clip(sz, 20), pairs: 10 }))
-      : undefined
-    const colorway = Array.isArray(p.colors) && p.colors.length > 0
-      ? clip(p.colors.join(', '), 60)
-      : undefined
-    productByRemoteId.set(rid, {
+    const rid = String(p.id ?? '').trim()
+    if (!rid) continue
+    const rawSkuPrefix = String(p.sku_prefix ?? p.sku ?? '').trim()
+    const baseSku = clip(rawSkuPrefix, 60, `CL-${rid}`).toUpperCase()
+    let sku = baseSku
+    if (usedSkus.has(sku)) {
+      sku = `${baseSku.slice(0, 50)}-${rid.slice(0, 8).toUpperCase()}`
+    }
+    usedSkus.add(sku)
+
+    const inv =
+      invByProductId.get(rid) ??
+      (rawSkuPrefix ? invBySku.get(rawSkuPrefix.toLowerCase()) : undefined) ??
+      invBySku.get(sku.toLowerCase())
+
+    const stock = inv
+      ? inv.stock
+      : Math.max(0, Math.trunc(toNumber(p.stock ?? p.stock_quantity ?? p.quantity, 25)))
+    const minStock =
+      inv && inv.minStock > 0
+        ? inv.minStock
+        : Math.max(0, Math.trunc(toNumber(p.min_stock ?? p.reorder_level, 10)))
+    const cost = Math.max(0, toNumber(p.cost_price ?? p.cost, 0))
+    const status = normalizeProductStatus(stock, minStock, p.status, p.is_active ?? p.active)
+
+    const sizeGrid =
+      inv && inv.sizes.size > 0
+        ? [...inv.sizes.entries()].map(([size, pairs]) => ({ size, pairs }))
+        : Array.isArray(p.sizes)
+          ? p.sizes.filter(Boolean).map((sz) => ({ size: clip(sz, 20), pairs: 10 }))
+          : undefined
+    const colorsFromInv = inv && inv.colors.size > 0 ? [...inv.colors] : []
+    const colorsFromProduct = Array.isArray(p.colors) ? p.colors.filter(Boolean).map((c) => clip(c, 30)) : []
+    const colorList = colorsFromInv.length > 0 ? colorsFromInv : colorsFromProduct
+    const colorway = colorList.length > 0 ? clip(colorList.join(', '), 60) : undefined
+
+    const prodObj: NormalizedProduct = {
       remoteId: rid,
-      sku: clip(p.sku_prefix, 60, `CL-${rid}`).toUpperCase(),
+      sku,
       name: clip(p.name, 140, `Product ${rid}`),
       category: clip(p.category, 60, 'Apparel'),
       price: Math.max(0, toNumber(p.price, 0)),
-      cost: 0,
-      stock: 25,
-      minStock: 10,
-      status: 'active',
+      cost,
+      stock,
+      minStock,
+      status,
       description: clip(p.description, 1000, ''),
       salesCount: 0,
       attributes: {
@@ -683,9 +778,27 @@ async function fetchClothingSnapshot(source: OrgSyncSource): Promise<NormalizedO
         ...(p.material ? { fabric: clip(p.material, 80) } : {}),
         ...(sizeGrid && sizeGrid.length > 0 ? { sizeGrid } : {}),
       },
-      updatedAt: toIsoString(p.created_at),
-    })
+      updatedAt: toIsoString(p.updated_at ?? p.created_at),
+    }
+
+    productByRemoteId.set(rid, prodObj)
+    if (rawSkuPrefix) {
+      productBySkuPrefix.set(rawSkuPrefix.toLowerCase(), prodObj)
+      const prefixBase = rawSkuPrefix.toLowerCase().split('-')[0]
+      if (prefixBase && !productBySkuPrefix.has(prefixBase)) {
+        productBySkuPrefix.set(prefixBase, prodObj)
+      }
+    }
+    productBySkuPrefix.set(sku.toLowerCase(), prodObj)
+    const nameKey = prodObj.name.trim().toLowerCase()
+    if (nameKey && !productByName.has(nameKey)) {
+      productByName.set(nameKey, prodObj)
+    }
   }
+
+  const firstRealProduct = productByRemoteId.values().next().value as
+    | NormalizedProduct
+    | undefined
 
   const customerByEmail = new Map<string, NormalizedCustomer>()
   const customerByName = new Map<string, NormalizedCustomer>()
@@ -781,40 +894,58 @@ async function fetchClothingSnapshot(source: OrgSyncSource): Promise<NormalizedO
     const items: NormalizedTransactionItem[] = []
     for (let idx = 0; idx < rawItems.length; idx++) {
       const it = rawItems[idx]
-      const pid = clip(it.productId || it.sku || `${oid}-item-${idx + 1}`, 80)
+      const rawPid = clip(it.productId ?? '', 80)
+      const rawItemSku = clip(it.sku ?? '', 60).toLowerCase()
+      const itemSkuBase = rawItemSku.split('-')[0]
       const qty = Math.max(1, Math.min(10000, Math.trunc(toNumber(it.qty, 1))))
       const unitPrice = Math.max(0, toNumber(it.unitPrice, 0))
-      const name = clip(it.name, 140, pid)
+      const name = clip(it.name, 140, rawPid || it.sku || 'Apparel')
+      const nameKey = name.trim().toLowerCase()
 
-      // Ensure referenced product exists even if clothing.products table is empty
-      if (!productByRemoteId.has(pid)) {
-        productByRemoteId.set(pid, {
-          remoteId: pid,
-          sku: clip(it.sku || pid, 60).toUpperCase(),
-          name,
-          category: 'Apparel',
-          price: unitPrice,
-          cost: 0,
-          stock: 25,
-          minStock: 10,
-          status: 'active',
-          description: '',
-          salesCount: 0,
-          attributes: {
-            ...(it.color ? { colorway: clip(it.color, 60) } : {}),
-            ...(it.size ? { sizeGrid: [{ size: clip(it.size, 20), pairs: 10 }] } : {}),
-          },
-          updatedAt: toIsoString(o.created_at),
-        })
+      let matchedProd =
+        (rawPid ? productByRemoteId.get(rawPid) : undefined) ??
+        (rawItemSku ? productBySkuPrefix.get(rawItemSku) : undefined) ??
+        (itemSkuBase ? productBySkuPrefix.get(itemSkuBase) : undefined) ??
+        (nameKey ? productByName.get(nameKey) : undefined)
+
+      if (!matchedProd) {
+        if (productRows.length === 0) {
+          const fallbackPid = clip(rawPid || it.sku || `${oid}-item-${idx + 1}`, 80)
+          matchedProd = productByRemoteId.get(fallbackPid)
+          if (!matchedProd) {
+            matchedProd = {
+              remoteId: fallbackPid,
+              sku: clip(it.sku || fallbackPid, 60).toUpperCase(),
+              name,
+              category: 'Apparel',
+              price: unitPrice,
+              cost: 0,
+              stock: 25,
+              minStock: 10,
+              status: 'active',
+              description: '',
+              salesCount: 0,
+              attributes: {
+                ...(it.color ? { colorway: clip(it.color, 60) } : {}),
+                ...(it.size ? { sizeGrid: [{ size: clip(it.size, 20), pairs: 10 }] } : {}),
+              },
+              updatedAt: toIsoString(o.created_at),
+            }
+            productByRemoteId.set(fallbackPid, matchedProd)
+          }
+        } else {
+          matchedProd = firstRealProduct
+        }
       }
 
+      if (!matchedProd) continue
+
       if (txStatus === 'completed') {
-        const prod = productByRemoteId.get(pid)
-        if (prod) prod.salesCount += qty
+        matchedProd.salesCount += qty
       }
 
       items.push({
-        remoteProductId: pid,
+        remoteProductId: matchedProd.remoteId,
         productName: name,
         qty,
         unitPrice,
@@ -869,9 +1000,19 @@ async function fetchClothingSnapshot(source: OrgSyncSource): Promise<NormalizedO
     }
   })
 
+  const categories = categoryRows
+    .map((c) => clip(c.name, 60))
+    .filter(Boolean)
+  const effectiveCategories =
+    categories.length > 0
+      ? categories
+      : [...new Set([...productByRemoteId.values()].map((p) => p.category).filter(Boolean))]
+  const orgMeta: NormalizedOrgMetadata | null =
+    effectiveCategories.length > 0 ? { categories: effectiveCategories } : null
+
   return {
     orgSlug,
-    orgMeta: null,
+    orgMeta,
     products: [...productByRemoteId.values()],
     customers: [...customerByEmail.values()],
     transactions,
@@ -896,6 +1037,7 @@ async function fetchShoesSnapshot(source: OrgSyncSource): Promise<NormalizedOrgS
     saleRows,
     saleItemRows,
     supplierRows,
+    returnRows,
   ] = await Promise.all([
     queryOrgDb<{
       organization_name: string | null
@@ -1063,7 +1205,14 @@ async function fetchShoesSnapshot(source: OrgSyncSource): Promise<NormalizedOrgS
       `SELECT id, supplier_name, contact_person, email, phone, address, is_active, created_at
        FROM suppliers ORDER BY id ASC`,
     ).catch(() => []),
+    queryOrgDb<{ sale_id: string | number }>(
+      orgSlug,
+      connectionString,
+      `SELECT sale_id FROM sales_returns`,
+    ).catch(() => []),
   ])
+
+  const returnedSaleIds = new Set(returnRows.map((r) => String(r.sale_id)))
 
   const settingsRow = settingsRows[0]
   const categories = catRows.map((c) => clip(c.name, 60)).filter(Boolean)
@@ -1104,21 +1253,32 @@ async function fetchShoesSnapshot(source: OrgSyncSource): Promise<NormalizedOrgS
   const resolveShoesStatus = (
     saleNumber: string,
     saleStatus: string | null,
-    _paymentStatus: string | null,
+    paymentStatus: string | null,
+    isReturned: boolean,
   ): NormalizedTransaction['status'] => {
+    if (isReturned) return 'refunded'
     const normalized = normalizeTxStatus(saleStatus)
-    if (normalized !== 'pending') return normalized
+    if (normalized === 'cancelled' || normalized === 'refunded') return normalized
     if (saleNumber.toUpperCase().startsWith('DEMO-')) {
       return 'completed'
     }
-    return 'pending'
+    const pay = String(paymentStatus ?? '').trim().toLowerCase()
+    if (normalized === 'completed') {
+      return pay === 'paid' ? 'completed' : 'pending'
+    }
+    return normalized
   }
 
   const saleStatusById = new Map<string, NormalizedTransaction['status']>()
   for (const s of saleRows) {
     saleStatusById.set(
       String(s.id),
-      resolveShoesStatus(String(s.sale_number ?? ''), s.sale_status, s.payment_status),
+      resolveShoesStatus(
+        String(s.sale_number ?? ''),
+        s.sale_status,
+        s.payment_status,
+        returnedSaleIds.has(String(s.id)),
+      ),
     )
   }
 
@@ -1200,33 +1360,17 @@ async function fetchShoesSnapshot(source: OrgSyncSource): Promise<NormalizedOrgS
   const staff: NormalizedStaff[] = []
   for (const p of profileRows) {
     const roleLower = String(p.role ?? 'customer').trim().toLowerCase()
+    if (roleLower === 'customer') continue
     const email = normalizeEmail(p.email, `user-${p.id.slice(0, 8)}`, orgSlug)
-    if (roleLower === 'customer') {
-      if (!customerByEmail.has(email)) {
-        customerByEmail.set(email, {
-          remoteId: makeRemoteKey('c', email),
-          name: clip(p.full_name, 120, email.split('@')[0]),
-          email,
-          phone: clip(p.phone || p.addr_phone, 40, 'N/A'),
-          city: clip(p.city, 80, 'N/A'),
-          status: 'active',
-          totalOrders: 0,
-          totalSpent: 0,
-          joinedAt: toDateOnly(p.created_at),
-          updatedAt: toIsoString(p.created_at),
-        })
-      }
-    } else {
-      staff.push({
-        remoteId: String(p.id),
-        name: clip(p.full_name, 120, 'Staff Member'),
-        email,
-        role: normalizeStaffRole(p.role),
-        status: 'active',
-        joinedAt: toDateOnly(p.created_at),
-        updatedAt: toIsoString(p.created_at),
-      })
-    }
+    staff.push({
+      remoteId: String(p.id),
+      name: clip(p.full_name, 120, 'Staff Member'),
+      email,
+      role: normalizeStaffRole(p.role),
+      status: 'active',
+      joinedAt: toDateOnly(p.created_at),
+      updatedAt: toIsoString(p.created_at),
+    })
   }
 
   // Transactions from `sales` (skip future-dated demo orders so they don't pollute live data)
@@ -1237,7 +1381,12 @@ async function fetchShoesSnapshot(source: OrgSyncSource): Promise<NormalizedOrgS
     const items = itemsBySaleId.get(sid) ?? []
     if (items.length === 0) continue
 
-    const txStatus = resolveShoesStatus(String(s.sale_number ?? ''), s.sale_status, s.payment_status)
+    const txStatus = resolveShoesStatus(
+      String(s.sale_number ?? ''),
+      s.sale_status,
+      s.payment_status,
+      returnedSaleIds.has(sid),
+    )
     const txDate = toDateOnly(s.sale_date ?? s.created_at)
     if (txDate > todayIso) continue
     const itemsSum =

@@ -14,6 +14,7 @@ import {
   TrendingUp,
   Plus,
   X,
+  RefreshCw,
 } from 'lucide-react'
 import type { DashboardBundle, OrgId } from '@shared/types'
 import type { OrgIconName } from '@shared/krahila-domain'
@@ -80,6 +81,7 @@ export default function OrgSelection({
   const [form, setForm] = useState<OrgFormState>(emptyForm)
   const [formError, setFormError] = useState('')
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
+  const [syncing, setSyncing] = useState(false)
   const [isPending, startTransition] = useTransition()
 
   const currency = data.settings.preferences.currency
@@ -95,6 +97,37 @@ export default function OrgSelection({
     setFormError('')
     setFieldErrors({})
     setCreateOpen(true)
+  }
+
+  const handleSyncNow = async () => {
+    if (syncing) return
+    setSyncing(true)
+    try {
+      const res = await fetch('/api/sync/refresh?force=true', {
+        method: 'POST',
+        credentials: 'same-origin',
+      })
+      if (res.status === 401) {
+        onUnauthorized()
+        return
+      }
+      if (!res.ok) {
+        onToast('error', 'Sync failed. Please try again.')
+        return
+      }
+      const json = (await res.json()) as { changed?: number }
+      onRefresh()
+      onToast(
+        'success',
+        (json.changed ?? 0) > 0
+          ? `Synced ${json.changed} updated record(s) from organization databases.`
+          : 'All organization databases are already up to date.',
+      )
+    } catch {
+      onToast('error', 'Could not reach sync service.')
+    } finally {
+      setSyncing(false)
+    }
   }
 
   const handleSaveOrg = (e: React.FormEvent) => {
@@ -180,15 +213,31 @@ export default function OrgSelection({
           <h1 className="font-display text-4xl" style={{ color: 'var(--krahila-ink)' }}>
             Organizations
           </h1>
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium"
-            style={{ background: '#5D46B4', color: '#FFFFFF' }}
-          >
-            <Plus size={15} />
-            Add New Organization
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={syncing}
+              onClick={handleSyncNow}
+              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium cursor-pointer disabled:opacity-60"
+              style={{
+                background: 'rgba(23,32,51,0.05)',
+                color: 'var(--krahila-ink)',
+                border: '1px solid rgba(23,32,51,0.08)',
+              }}
+            >
+              <RefreshCw size={14} className={syncing ? 'animate-spin' : ''} />
+              {syncing ? 'Syncing…' : 'Sync Now'}
+            </button>
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium"
+              style={{ background: '#5D46B4', color: '#FFFFFF' }}
+            >
+              <Plus size={15} />
+              Add New Organization
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
