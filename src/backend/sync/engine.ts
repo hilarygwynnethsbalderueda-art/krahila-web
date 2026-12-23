@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 import type { Payload } from 'payload'
-import { extractRelationId } from '@shared/krahila-domain'
+import { deriveCustomerTier, extractRelationId } from '@shared/krahila-domain'
 import { getPayloadClient } from '@backend/lib/payload'
 import {
   fetchOrgSnapshot,
@@ -88,6 +88,220 @@ function computeFingerprint(value: unknown): string {
     .digest('hex')
     .slice(0, 32)
   return `h:${digest}`
+}
+
+interface PgPoolLike {
+  query: <R = Record<string, unknown>>(text: string, params?: unknown[]) => Promise<{ rows: R[] }>
+}
+
+function getCentralPgPool(payload: Payload): PgPoolLike | null {
+  const db = payload.db as unknown as { pool?: PgPoolLike }
+  return db?.pool && typeof db.pool.query === 'function' ? db.pool : null
+}
+
+async function bulkUpdateMappedProducts(
+  pool: PgPoolLike,
+  items: Array<{
+    centralId: string
+    mappingId: string
+    fingerprint: string
+    prod: NormalizedProduct
+  }>,
+  mappings: Map<string, SyncMappingDoc>,
+): Promise<Set<string>> {
+  const updated = new Set<string>()
+  if (items.length === 0) return updated
+
+  const nowIso = new Date().toISOString()
+  const ids = items.map((x) => x.centralId)
+  const names = items.map((x) => x.prod.name)
+  const categories = items.map((x) => x.prod.category)
+  const skus = items.map((x) => x.prod.sku)
+  const prices = items.map((x) => x.prod.price)
+  const costs = items.map((x) => x.prod.cost)
+  const stocks = items.map((x) => x.prod.stock)
+  const minStocks = items.map((x) => x.prod.minStock)
+  const statuses = items.map((x) => x.prod.status)
+  const descriptions = items.map((x) => x.prod.description)
+  const salesCounts = items.map((x) => x.prod.salesCount)
+
+  const res = await pool.query<{ id: string }>(
+    `UPDATE "products" AS p
+     SET
+       "name" = v.name,
+       "category" = v.category,
+       "sku" = v.sku,
+       "price" = v.price,
+       "cost" = v.cost,
+       "stock" = v.stock,
+       "min_stock" = v.min_stock,
+       "status" = v.status::"enum_products_status",
+       "description" = v.description,
+       "sales_count" = v.sales_count,
+       "updated_at" = NOW()
+     FROM UNNEST(
+       $1::uuid[], $2::text[], $3::text[], $4::text[], $5::numeric[],
+       $6::numeric[], $7::numeric[], $8::numeric[], $9::text[], $10::text[], $11::numeric[]
+     ) AS v(id, name, category, sku, price, cost, stock, min_stock, status, description, sales_count)
+     WHERE p.id = v.id
+     RETURNING p.id::text AS id`,
+    [ids, names, categories, skus, prices, costs, stocks, minStocks, statuses, descriptions, salesCounts],
+  )
+  for (const row of res.rows) updated.add(String(row.id))
+
+  const matched = items.filter((x) => updated.has(x.centralId))
+  if (matched.length > 0) {
+    await pool.query(
+      `UPDATE "sync_mappings" AS sm
+       SET "remote_updated_at" = v.fp, "last_synced_at" = $3, "updated_at" = NOW()
+       FROM UNNEST($1::uuid[], $2::text[]) AS v(id, fp)
+       WHERE sm.id = v.id`,
+      [matched.map((x) => x.mappingId), matched.map((x) => x.fingerprint), nowIso],
+    )
+    for (const x of matched) {
+      const m = mappings.get(`products:${x.prod.remoteId}`)
+      if (m) {
+        m.remoteUpdatedAt = x.fingerprint
+        m.lastSyncedAt = nowIso
+      }
+    }
+  }
+  return updated
+}
+
+async function bulkUpdateMappedCustomers(
+  pool: PgPoolLike,
+  items: Array<{
+    centralId: string
+    mappingId: string
+    fingerprint: string
+    cust: NormalizedCustomer
+  }>,
+  mappings: Map<string, SyncMappingDoc>,
+): Promise<Set<string>> {
+  const updated = new Set<string>()
+  if (items.length === 0) return updated
+
+  const nowIso = new Date().toISOString()
+  const ids = items.map((x) => x.centralId)
+  const names = items.map((x) => x.cust.name)
+  const phones = items.map((x) => x.cust.phone)
+  const cities = items.map((x) => x.cust.city)
+  const statuses = items.map((x) => x.cust.status)
+  const tiers = items.map((x) => deriveCustomerTier(x.cust.totalSpent))
+  const totalOrders = items.map((x) => x.cust.totalOrders)
+  const totalSpents = items.map((x) => x.cust.totalSpent)
+  const lastOrderAts = items.map((x) => x.cust.lastOrderAt ?? null)
+  const joinedAts = items.map((x) => x.cust.joinedAt ?? null)
+
+  const res = await pool.query<{ id: string }>(
+    `UPDATE "customers" AS c
+     SET
+       "name" = v.name,
+       "phone" = v.phone,
+       "city" = v.city,
+       "status" = v.status::"enum_customers_status",
+       "tier" = v.tier::"enum_customers_tier",
+       "total_orders" = v.total_orders,
+       "total_spent" = v.total_spent,
+       "last_order_at" = COALESCE(v.last_order_at, c.last_order_at),
+       "joined_at" = COALESCE(v.joined_at, c.joined_at),
+       "updated_at" = NOW()
+     FROM UNNEST(
+       $1::uuid[], $2::text[], $3::text[], $4::text[], $5::text[],
+       $6::text[], $7::numeric[], $8::numeric[], $9::text[], $10::text[]
+     ) AS v(id, name, phone, city, status, tier, total_orders, total_spent, last_order_at, joined_at)
+     WHERE c.id = v.id
+     RETURNING c.id::text AS id`,
+    [ids, names, phones, cities, statuses, tiers, totalOrders, totalSpents, lastOrderAts, joinedAts],
+  )
+  for (const row of res.rows) updated.add(String(row.id))
+
+  const matched = items.filter((x) => updated.has(x.centralId))
+  if (matched.length > 0) {
+    await pool.query(
+      `UPDATE "sync_mappings" AS sm
+       SET "remote_updated_at" = v.fp, "last_synced_at" = $3, "updated_at" = NOW()
+       FROM UNNEST($1::uuid[], $2::text[]) AS v(id, fp)
+       WHERE sm.id = v.id`,
+      [matched.map((x) => x.mappingId), matched.map((x) => x.fingerprint), nowIso],
+    )
+    for (const x of matched) {
+      const m = mappings.get(`customers:${x.cust.remoteId}`)
+      if (m) {
+        m.remoteUpdatedAt = x.fingerprint
+        m.lastSyncedAt = nowIso
+      }
+    }
+  }
+  return updated
+}
+
+async function bulkUpdateMappedTransactions(
+  pool: PgPoolLike,
+  items: Array<{
+    centralId: string
+    mappingId: string
+    fingerprint: string
+    centralCustomerId: string
+    tx: NormalizedTransaction
+  }>,
+  mappings: Map<string, SyncMappingDoc>,
+): Promise<Set<string>> {
+  const updated = new Set<string>()
+  if (items.length === 0) return updated
+
+  const nowIso = new Date().toISOString()
+  const ids = items.map((x) => x.centralId)
+  const customerIds = items.map((x) => x.centralCustomerId)
+  const customerNames = items.map((x) => x.tx.customerName)
+  const subtotals = items.map((x) => x.tx.subtotal)
+  const taxes = items.map((x) => x.tx.tax)
+  const totals = items.map((x) => x.tx.total)
+  const statuses = items.map((x) => x.tx.status)
+  const paymentMethods = items.map((x) => x.tx.paymentMethod)
+  const dates = items.map((x) => x.tx.date)
+
+  const res = await pool.query<{ id: string }>(
+    `UPDATE "transactions" AS t
+     SET
+       "customer_id" = v.customer_id,
+       "customer_name" = v.customer_name,
+       "subtotal" = v.subtotal,
+       "tax" = v.tax,
+       "total" = v.total,
+       "status" = v.status::"enum_transactions_status",
+       "payment_method" = v.payment_method::"enum_transactions_payment_method",
+       "date" = v.date,
+       "updated_at" = NOW()
+     FROM UNNEST(
+       $1::uuid[], $2::uuid[], $3::text[], $4::numeric[], $5::numeric[],
+       $6::numeric[], $7::text[], $8::text[], $9::text[]
+     ) AS v(id, customer_id, customer_name, subtotal, tax, total, status, payment_method, date)
+     WHERE t.id = v.id
+     RETURNING t.id::text AS id`,
+    [ids, customerIds, customerNames, subtotals, taxes, totals, statuses, paymentMethods, dates],
+  )
+  for (const row of res.rows) updated.add(String(row.id))
+
+  const matched = items.filter((x) => updated.has(x.centralId))
+  if (matched.length > 0) {
+    await pool.query(
+      `UPDATE "sync_mappings" AS sm
+       SET "remote_updated_at" = v.fp, "last_synced_at" = $3, "updated_at" = NOW()
+       FROM UNNEST($1::uuid[], $2::text[]) AS v(id, fp)
+       WHERE sm.id = v.id`,
+      [matched.map((x) => x.mappingId), matched.map((x) => x.fingerprint), nowIso],
+    )
+    for (const x of matched) {
+      const m = mappings.get(`transactions:${x.tx.remoteId}`)
+      if (m) {
+        m.remoteUpdatedAt = x.fingerprint
+        m.lastSyncedAt = nowIso
+      }
+    }
+  }
+  return updated
 }
 
 interface SyncStateDoc {
@@ -955,24 +1169,214 @@ export async function syncOrganization(
       )
       if (orgChanged) counts.organizations = 1
 
-      // 2. Products
+      const centralPool = getCentralPgPool(payload)
+
+      // 2. Products (bulk-update already-mapped products first for speed)
       const productIdMap = new Map<string, string>()
+      const pendingProductBulk: Array<{
+        centralId: string
+        mappingId: string
+        fingerprint: string
+        prod: NormalizedProduct
+      }> = []
+      const fallbackProducts: NormalizedProduct[] = []
+
       for (const prod of snapshot.products) {
+        const payloadData = {
+          organization: centralOrgId,
+          name: prod.name,
+          category: prod.category,
+          sku: prod.sku,
+          price: prod.price,
+          cost: prod.cost,
+          stock: prod.stock,
+          minStock: prod.minStock,
+          status: prod.status,
+          description: prod.description,
+          salesCount: prod.salesCount,
+          attributes: prod.attributes ?? {},
+        }
+        const fingerprint = computeFingerprint(payloadData)
+        const mapping = mappings.get(`products:${prod.remoteId}`)
+        if (!isFull && mapping && mapping.remoteUpdatedAt === fingerprint) {
+          productIdMap.set(prod.remoteId, mapping.centralId)
+        } else if (centralPool && mapping) {
+          pendingProductBulk.push({
+            centralId: mapping.centralId,
+            mappingId: mapping.id,
+            fingerprint,
+            prod,
+          })
+        } else {
+          fallbackProducts.push(prod)
+        }
+      }
+
+      if (centralPool && pendingProductBulk.length > 0) {
+        try {
+          const updatedIds = await bulkUpdateMappedProducts(centralPool, pendingProductBulk, mappings)
+          for (const item of pendingProductBulk) {
+            if (updatedIds.has(item.centralId)) {
+              productIdMap.set(item.prod.remoteId, item.centralId)
+              counts.products += 1
+            } else {
+              fallbackProducts.push(item.prod)
+            }
+          }
+        } catch {
+          for (const item of pendingProductBulk) fallbackProducts.push(item.prod)
+        }
+      }
+
+      for (const prod of fallbackProducts) {
         const res = await syncProduct(payload, orgSlug, centralOrgId, prod, mappings, isFull)
         productIdMap.set(prod.remoteId, res.centralId)
         if (res.changed) counts.products += 1
       }
 
-      // 3. Customers
+      // 3. Customers (bulk-update already-mapped customers first for speed)
       const customerIdMap = new Map<string, string>()
+      const pendingCustomerBulk: Array<{
+        centralId: string
+        mappingId: string
+        fingerprint: string
+        cust: NormalizedCustomer
+      }> = []
+      const fallbackCustomers: NormalizedCustomer[] = []
+
       for (const cust of snapshot.customers) {
+        const payloadData = {
+          organization: centralOrgId,
+          ...(cust.customerCode ? { customerCode: cust.customerCode } : {}),
+          name: cust.name,
+          email: cust.email,
+          phone: cust.phone,
+          city: cust.city,
+          status: cust.status,
+          totalOrders: cust.totalOrders,
+          totalSpent: cust.totalSpent,
+          ...(cust.lastOrderAt ? { lastOrderAt: cust.lastOrderAt } : {}),
+          ...(cust.joinedAt ? { joinedAt: cust.joinedAt } : {}),
+        }
+        const fingerprint = computeFingerprint(payloadData)
+        const mapping = mappings.get(`customers:${cust.remoteId}`)
+        if (!isFull && mapping && mapping.remoteUpdatedAt === fingerprint) {
+          customerIdMap.set(cust.remoteId, mapping.centralId)
+        } else if (centralPool && mapping) {
+          pendingCustomerBulk.push({
+            centralId: mapping.centralId,
+            mappingId: mapping.id,
+            fingerprint,
+            cust,
+          })
+        } else {
+          fallbackCustomers.push(cust)
+        }
+      }
+
+      if (centralPool && pendingCustomerBulk.length > 0) {
+        try {
+          const updatedIds = await bulkUpdateMappedCustomers(
+            centralPool,
+            pendingCustomerBulk,
+            mappings,
+          )
+          for (const item of pendingCustomerBulk) {
+            if (updatedIds.has(item.centralId)) {
+              customerIdMap.set(item.cust.remoteId, item.centralId)
+              counts.customers += 1
+            } else {
+              fallbackCustomers.push(item.cust)
+            }
+          }
+        } catch {
+          for (const item of pendingCustomerBulk) fallbackCustomers.push(item.cust)
+        }
+      }
+
+      for (const cust of fallbackCustomers) {
         const res = await syncCustomer(payload, orgSlug, centralOrgId, cust, mappings, isFull)
         customerIdMap.set(cust.remoteId, res.centralId)
         if (res.changed) counts.customers += 1
       }
 
-      // 4. Transactions
+      // 4. Transactions (bulk-update already-mapped transactions first for speed)
+      const pendingTxBulk: Array<{
+        centralId: string
+        mappingId: string
+        fingerprint: string
+        centralCustomerId: string
+        tx: NormalizedTransaction
+      }> = []
+      const fallbackTx: NormalizedTransaction[] = []
+
       for (const tx of snapshot.transactions) {
+        const centralCustomerId = customerIdMap.get(tx.remoteCustomerId)
+        if (!centralCustomerId) continue
+        const normalizedItems = tx.items
+          .map((it) => {
+            const centralPid = productIdMap.get(it.remoteProductId)
+            if (!centralPid) return null
+            return {
+              product: centralPid,
+              productName: it.productName,
+              qty: it.qty,
+              unitPrice: it.unitPrice,
+            }
+          })
+          .filter((x): x is NonNullable<typeof x> => x !== null)
+        if (normalizedItems.length === 0) continue
+
+        const payloadData = {
+          organization: centralOrgId,
+          orderNumber: tx.orderNumber,
+          customer: centralCustomerId,
+          customerName: tx.customerName,
+          items: normalizedItems,
+          subtotal: tx.subtotal,
+          tax: tx.tax,
+          total: tx.total,
+          status: tx.status,
+          paymentMethod: tx.paymentMethod,
+          date: tx.date,
+        }
+        const fingerprint = computeFingerprint(payloadData)
+        const mapping = mappings.get(`transactions:${tx.remoteId}`)
+        if (!isFull && mapping && mapping.remoteUpdatedAt === fingerprint) {
+          continue
+        } else if (centralPool && mapping) {
+          pendingTxBulk.push({
+            centralId: mapping.centralId,
+            mappingId: mapping.id,
+            fingerprint,
+            centralCustomerId,
+            tx,
+          })
+        } else {
+          fallbackTx.push(tx)
+        }
+      }
+
+      if (centralPool && pendingTxBulk.length > 0) {
+        try {
+          const updatedIds = await bulkUpdateMappedTransactions(
+            centralPool,
+            pendingTxBulk,
+            mappings,
+          )
+          for (const item of pendingTxBulk) {
+            if (updatedIds.has(item.centralId)) {
+              counts.transactions += 1
+            } else {
+              fallbackTx.push(item.tx)
+            }
+          }
+        } catch {
+          for (const item of pendingTxBulk) fallbackTx.push(item.tx)
+        }
+      }
+
+      for (const tx of fallbackTx) {
         const res = await syncTransaction(
           payload,
           orgSlug,

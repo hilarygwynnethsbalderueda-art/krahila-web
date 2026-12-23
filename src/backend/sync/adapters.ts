@@ -218,132 +218,146 @@ function makeRemoteKey(prefix: string, raw: string): string {
 async function fetchCosmeticsSnapshot(source: OrgSyncSource): Promise<NormalizedOrgSnapshot> {
   const { orgSlug, connectionString } = source
 
-  const [orgRows, catRows, productRows, orderRows, orderItemRows, profileRows, staffRows, supplierRows] =
-    await Promise.all([
-      queryOrgDb<{
-        legal_name: string | null
-        trading_name: string | null
-        description: string | null
-        updated_at: string | Date | null
-      }>(
-        orgSlug,
-        connectionString,
-        `SELECT legal_name, trading_name, description, updated_at FROM organization ORDER BY id ASC LIMIT 1`,
-      ),
-      queryOrgDb<{ name: string }>(
-        orgSlug,
-        connectionString,
-        `SELECT name FROM categories ORDER BY sort_order ASC NULLS LAST, id ASC`,
-      ),
-      queryOrgDb<{
-        id: string | number
-        sku: string
-        name: string
-        category: string
-        description: string | null
-        price: string | number
-        cost_price: string | number | null
-        stock: string | number
-        status: string | null
-        is_active: boolean | null
-        updated_at: string | Date | null
-        inv_stock: string | number | null
-        inv_reorder: string | number | null
-      }>(
-        orgSlug,
-        connectionString,
-        `SELECT p.id, p.sku, p.name, p.category, p.description, p.price, p.cost_price,
-                p.stock, p.status, p.is_active, p.updated_at,
-                i.stock_quantity AS inv_stock, i.reorder_level AS inv_reorder
-         FROM products p
-         LEFT JOIN inventory i ON i.product_id = p.id
-         ORDER BY p.id ASC`,
-      ),
-      queryOrgDb<{
-        id: string | number
-        order_no: string | null
-        user_id: string | null
-        full_name: string | null
-        mobile: string | null
-        email: string | null
-        city: string | null
-        province: string | null
-        payment_method: string | null
-        subtotal: string | number | null
-        shipping: string | number | null
-        discount: string | number | null
-        total: string | number | null
-        status: string | null
-        created_at: string | Date | null
-        updated_at: string | Date | null
-      }>(
-        orgSlug,
-        connectionString,
-        `SELECT id, order_no, user_id, full_name, mobile, email, city, province,
-                payment_method, subtotal, shipping, discount, total, status, created_at, updated_at
-         FROM orders ORDER BY id ASC`,
-      ),
-      queryOrgDb<{
-        id: string | number
-        order_id: string | number | null
-        product_id: string | number | null
-        name: string | null
-        unit_price: string | number | null
-        qty: string | number | null
-      }>(
-        orgSlug,
-        connectionString,
-        `SELECT id, order_id, product_id, name, unit_price, qty
-         FROM order_items ORDER BY id ASC`,
-      ),
-      queryOrgDb<{
-        id: string
-        full_name: string | null
-        mobile: string | null
-        email: string | null
-        role: string | null
-        city: string | null
-        province: string | null
-        created_at: string | Date | null
-        updated_at: string | Date | null
-      }>(
-        orgSlug,
-        connectionString,
-        `SELECT id, full_name, mobile, email, role, city, province, created_at, updated_at
-         FROM profiles ORDER BY created_at ASC`,
-      ),
-      queryOrgDb<{
-        id: string
-        full_name: string
-        email: string
-        role: string | null
-        status: string | null
-        last_login: string | Date | null
-        start_date: string | Date | null
-      }>(
-        orgSlug,
-        connectionString,
-        `SELECT id, full_name, email, role, status, last_login, start_date
-         FROM staff ORDER BY id ASC`,
-      ),
-      queryOrgDb<{
-        id: string | number
-        name: string
-        contact_name: string | null
-        email: string | null
-        phone: string | null
-        address: string | null
-        notes: string | null
-        active: boolean | null
-        is_default: boolean | null
-        created_at: string | Date | null
-      }>(
-        orgSlug,
-        connectionString,
-        `SELECT id, name, contact_name, email, phone, address, notes, active, is_default, created_at
-         FROM suppliers ORDER BY id ASC`,
-      ).catch(() => []),
-    ])
+  const [
+    orgRows,
+    catRows,
+    productRows,
+    orderRows,
+    orderItemRows,
+    profileRows,
+    demoCustomerRows,
+    staffRows,
+    supplierRows,
+  ] = await Promise.all([
+    queryOrgDb<{
+      legal_name: string | null
+      trading_name: string | null
+      description: string | null
+      updated_at: string | Date | null
+    }>(
+      orgSlug,
+      connectionString,
+      `SELECT legal_name, trading_name, description, updated_at FROM organization ORDER BY id ASC LIMIT 1`,
+    ),
+    queryOrgDb<{ name: string }>(
+      orgSlug,
+      connectionString,
+      `SELECT name FROM categories ORDER BY sort_order ASC NULLS LAST, id ASC`,
+    ),
+    queryOrgDb<{
+      id: string | number
+      sku: string
+      name: string
+      category: string
+      description: string | null
+      price: string | number
+      cost_price: string | number | null
+      stock: string | number
+      status: string | null
+      is_active: boolean | null
+      updated_at: string | Date | null
+      inv_stock: string | number | null
+      inv_reorder: string | number | null
+    }>(
+      orgSlug,
+      connectionString,
+      `SELECT p.id, p.sku, p.name, p.category, p.description, p.price, p.cost_price,
+              p.stock, p.status, p.is_active, p.updated_at,
+              i.stock_quantity AS inv_stock, i.reorder_level AS inv_reorder
+       FROM products p
+       LEFT JOIN inventory i ON i.product_id = p.id
+       ORDER BY p.id ASC`,
+    ),
+    queryOrgDb<{
+      id: string | number
+      order_no: string | null
+      user_id: string | null
+      full_name: string | null
+      mobile: string | null
+      email: string | null
+      city: string | null
+      province: string | null
+      payment_method: string | null
+      subtotal: string | number | null
+      shipping: string | number | null
+      discount: string | number | null
+      total: string | number | null
+      status: string | null
+      created_at: string | Date | null
+      updated_at: string | Date | null
+    }>(
+      orgSlug,
+      connectionString,
+      `SELECT id, order_no, user_id, full_name, mobile, email, city, province,
+              payment_method, subtotal, shipping, discount, total, status, created_at, updated_at
+       FROM orders ORDER BY id ASC`,
+    ),
+    queryOrgDb<{
+      id: string | number
+      order_id: string | number | null
+      product_id: string | number | null
+      name: string | null
+      unit_price: string | number | null
+      qty: string | number | null
+    }>(
+      orgSlug,
+      connectionString,
+      `SELECT id, order_id, product_id, name, unit_price, qty
+       FROM order_items ORDER BY id ASC`,
+    ),
+    queryOrgDb<{
+      id: string
+      full_name: string | null
+      mobile: string | null
+      email: string | null
+      role: string | null
+      city: string | null
+      province: string | null
+      created_at: string | Date | null
+      updated_at: string | Date | null
+    }>(
+      orgSlug,
+      connectionString,
+      `SELECT id, full_name, mobile, email, role, city, province, created_at, updated_at
+       FROM profiles ORDER BY created_at ASC`,
+    ),
+    queryOrgDb<Record<string, unknown>>(
+      orgSlug,
+      connectionString,
+      `SELECT * FROM demo_customers ORDER BY id ASC`,
+    ).catch(() => []),
+    queryOrgDb<{
+      id: string
+      full_name: string
+      email: string
+      role: string | null
+      status: string | null
+      last_login: string | Date | null
+      start_date: string | Date | null
+    }>(
+      orgSlug,
+      connectionString,
+      `SELECT id, full_name, email, role, status, last_login, start_date
+       FROM staff ORDER BY id ASC`,
+    ),
+    queryOrgDb<{
+      id: string | number
+      name: string
+      contact_name: string | null
+      email: string | null
+      phone: string | null
+      address: string | null
+      notes: string | null
+      active: boolean | null
+      is_default: boolean | null
+      created_at: string | Date | null
+    }>(
+      orgSlug,
+      connectionString,
+      `SELECT id, name, contact_name, email, phone, address, notes, active, is_default, created_at
+       FROM suppliers ORDER BY id ASC`,
+    ).catch(() => []),
+  ])
 
   const orgRow = orgRows[0]
   const categories = catRows.map((c) => clip(c.name, 60)).filter(Boolean)
@@ -406,10 +420,12 @@ async function fetchCosmeticsSnapshot(source: OrgSyncSource): Promise<Normalized
     }
   })
 
-  // Customers (merge profiles with role='customer' + unique order emails)
+  // Customers (merge profiles with role='customer' + demo_customers + unique order emails)
   const customerByEmail = new Map<string, NormalizedCustomer>()
+  let profileCustCount = 0
   for (const p of profileRows) {
     if ((p.role ?? 'customer').toLowerCase() !== 'customer') continue
+    profileCustCount += 1
     const email = normalizeEmail(p.email, `profile-${p.id.slice(0, 8)}`, orgSlug)
     customerByEmail.set(email, {
       remoteId: makeRemoteKey('c', email),
@@ -423,6 +439,25 @@ async function fetchCosmeticsSnapshot(source: OrgSyncSource): Promise<Normalized
       joinedAt: toDateOnly(p.created_at),
       updatedAt: toIsoString(p.updated_at ?? p.created_at),
     })
+  }
+  for (let idx = 0; idx < demoCustomerRows.length; idx++) {
+    const d = demoCustomerRows[idx]
+    const rawId = String(d.id ?? idx + 1)
+    const email = normalizeEmail(d.email, `demo-${rawId}`, orgSlug)
+    if (!customerByEmail.has(email)) {
+      customerByEmail.set(email, {
+        remoteId: makeRemoteKey('c', email),
+        name: clip(d.full_name ?? d.name, 120, email.split('@')[0]),
+        email,
+        phone: clip(d.mobile ?? d.phone, 40, 'N/A'),
+        city: clip(d.city || d.province || extractCityFromAddress(d.address), 80, 'N/A'),
+        status: 'active',
+        totalOrders: 0,
+        totalSpent: 0,
+        joinedAt: toDateOnly(d.created_at),
+        updatedAt: toIsoString(d.updated_at ?? d.created_at),
+      })
+    }
   }
 
   const transactions: NormalizedTransaction[] = []
@@ -513,6 +548,10 @@ async function fetchCosmeticsSnapshot(source: OrgSyncSource): Promise<Normalized
     isDefault: Boolean(s.is_default),
     updatedAt: toIsoString(s.created_at),
   }))
+
+  console.info(
+    `[sync:cosmetics] snapshot counts: profileCustomers=${profileCustCount}, demoCustomers=${demoCustomerRows.length}, mergedCustomers=${customerByEmail.size}, orders=${transactions.length}`,
+  )
 
   return {
     orgSlug,
