@@ -181,7 +181,7 @@ export default function SuperAdminDashboard({
     for (const tx of data.transactions) {
       if (!tx.date || tx.date > todayIso) continue
       const y = tx.date.slice(0, 4)
-      if (/^\d{4}$/.test(y)) years.add(y)
+      if (/^\d{4}$/.test(y) && Number(y) >= 2024) years.add(y)
     }
     return [...years].sort((a, b) => b.localeCompare(a))
   }, [data.transactions])
