@@ -38,8 +38,6 @@ import {
 import {
   buildMonthlySalesSeries,
   computeCustomerDelta,
-  filterCustomersByPeriod,
-  filterTransactionsByPeriod,
   getLatestDataDate,
   isHistoricalRollup,
 } from '@backend/data/analytics'
@@ -79,6 +77,21 @@ const severityColors: Record<string, string> = {
 
 const READ_LIVE_NOTIFS_KEY = 'krahila.readLiveNotifs'
 
+const MONTH_OPTIONS = [
+  { value: '01', label: 'January' },
+  { value: '02', label: 'February' },
+  { value: '03', label: 'March' },
+  { value: '04', label: 'April' },
+  { value: '05', label: 'May' },
+  { value: '06', label: 'June' },
+  { value: '07', label: 'July' },
+  { value: '08', label: 'August' },
+  { value: '09', label: 'September' },
+  { value: '10', label: 'October' },
+  { value: '11', label: 'November' },
+  { value: '12', label: 'December' },
+] as const
+
 type NotifCategory = 'all' | 'stock' | 'orders' | 'system'
 
 interface UnifiedNotification extends NotificationItem {
@@ -104,7 +117,8 @@ export default function SuperAdminDashboard({
   const [readLiveIds, setReadLiveIds] = useState<string[]>([])
   const [view, setView] = useState<'overview' | 'reports'>('overview')
   const [feedTab, setFeedTab] = useState<'transactions' | 'activities'>('transactions')
-  const [reportPeriod, setReportPeriod] = useState<ReportPeriod>('6m')
+  const [selectedMonth, setSelectedMonth] = useState<string>('all')
+  const [selectedYear, setSelectedYear] = useState<string>('all')
   const [exporting, setExporting] = useState<'pdf' | 'csv' | null>(null)
   const [isPending, startTransition] = useTransition()
   const notifRef = useRef<HTMLDivElement>(null)
@@ -161,38 +175,64 @@ export default function SuperAdminDashboard({
     [data.transactions],
   )
 
-  const reportPeriodTransactions = useMemo(
-    () => filterTransactionsByPeriod(data.transactions, reportPeriod, reportReferenceDate),
-    [data.transactions, reportPeriod, reportReferenceDate],
-  )
+  const availableYears = useMemo(() => {
+    const years = new Set<string>(['2026', '2025', '2024'])
+    const todayIso = new Date().toISOString().slice(0, 10)
+    for (const tx of data.transactions) {
+      if (!tx.date || tx.date > todayIso) continue
+      const y = tx.date.slice(0, 4)
+      if (/^\d{4}$/.test(y)) years.add(y)
+    }
+    return [...years].sort((a, b) => b.localeCompare(a))
+  }, [data.transactions])
 
-  const periodCustomers = useMemo(
-    () =>
-      filterCustomersByPeriod(
-        data.customers,
-        reportPeriod,
-        reportReferenceDate,
-        reportPeriodTransactions,
-      ),
-    [data.customers, reportPeriod, reportReferenceDate, reportPeriodTransactions],
-  )
+  const reportPeriodTransactions = useMemo(() => {
+    const endDate = new Date(
+      Date.UTC(reportReferenceDate.getUTCFullYear(), reportReferenceDate.getUTCMonth() + 1, 0),
+    )
+    const endIso = endDate.toISOString().slice(0, 10)
+    return data.transactions.filter((t) => {
+      if (!t.date || t.date > endIso) return false
+      const matchesYear = selectedYear === 'all' || t.date.slice(0, 4) === selectedYear
+      const matchesMonth = selectedMonth === 'all' || t.date.slice(5, 7) === selectedMonth
+      return matchesYear && matchesMonth
+    })
+  }, [data.transactions, reportReferenceDate, selectedYear, selectedMonth])
+
+  const periodCustomers = useMemo(() => {
+    if (selectedYear === 'all' && selectedMonth === 'all') return data.customers
+    const activeCustomerIds = new Set(
+      reportPeriodTransactions
+        .filter((t) => !isHistoricalRollup(t) && t.customerId)
+        .map((t) => t.customerId),
+    )
+    return data.customers.filter((c) => {
+      if (activeCustomerIds.has(c.id)) return true
+      const joined = (c.joinedAt || '').slice(0, 10)
+      if (!joined) return false
+      const matchesYear = selectedYear === 'all' || joined.slice(0, 4) === selectedYear
+      const matchesMonth = selectedMonth === 'all' || joined.slice(5, 7) === selectedMonth
+      return matchesYear && matchesMonth
+    })
+  }, [data.customers, reportPeriodTransactions, selectedYear, selectedMonth])
 
   const periodCustomerDelta = useMemo(() => {
-    if (/^\d{4}$/.test(reportPeriod)) {
-      return computeCustomerDelta(data.customers, new Date(`${reportPeriod}-12-31T12:00:00Z`))
+    if (selectedYear !== 'all') {
+      const m = selectedMonth !== 'all' ? Number(selectedMonth) : 12
+      const lastDay = new Date(Date.UTC(Number(selectedYear), m, 0))
+      return computeCustomerDelta(data.customers, lastDay)
     }
     return data.customerDelta
-  }, [data.customers, data.customerDelta, reportPeriod])
+  }, [data.customers, data.customerDelta, selectedYear, selectedMonth])
 
-  // Completed orders that count toward sales for the selected period.
-  // Mirrors buildReportSummary(): "This month" counts only real customer orders,
-  // longer periods also include historical roll-ups.
   const periodSalesTransactions = useMemo(
     () =>
       reportPeriodTransactions.filter(
-        (t) => t.status === 'completed' && (reportPeriod !== '1m' || !isHistoricalRollup(t)),
+        (t) =>
+          t.status === 'completed' &&
+          (selectedMonth === 'all' || !isHistoricalRollup(t)),
       ),
-    [reportPeriodTransactions, reportPeriod],
+    [reportPeriodTransactions, selectedMonth],
   )
 
   const reportMonthlyData = useMemo(
@@ -200,9 +240,9 @@ export default function SuperAdminDashboard({
       buildMonthlySalesSeries(
         periodSalesTransactions,
         data.organizations,
-        reportPeriod === 'all',
+        selectedYear === 'all' && selectedMonth === 'all',
       ),
-    [periodSalesTransactions, data.organizations, reportPeriod],
+    [periodSalesTransactions, data.organizations, selectedYear, selectedMonth],
   )
 
   const consolidatedPeriodSales = useMemo(
@@ -225,22 +265,33 @@ export default function SuperAdminDashboard({
     [data.staff],
   )
 
-  const periodLabels: Record<ReportPeriod, string> = {
-    '1m': 'This Month',
-    '3m': 'Last 3 Months',
-    '6m': 'Last 6 Months',
-    '1y': 'This Year',
-    '2025': '2025 Report',
-    '2024': '2024 Report',
-    all: 'All Time',
-  }
-  const selectedPeriodLabel = periodLabels[reportPeriod]
+  const selectedMonthLabel =
+    MONTH_OPTIONS.find((m) => m.value === selectedMonth)?.label ?? 'All Months'
+
+  const selectedPeriodLabel = useMemo(() => {
+    if (selectedYear === 'all' && selectedMonth === 'all') return 'All Time'
+    if (selectedYear !== 'all' && selectedMonth !== 'all') {
+      return `${selectedMonthLabel} ${selectedYear}`
+    }
+    if (selectedYear !== 'all') return selectedYear
+    return `${selectedMonthLabel} (All Years)`
+  }, [selectedYear, selectedMonth, selectedMonthLabel])
+
+  const exportPeriod: ReportPeriod = useMemo(() => {
+    if (selectedYear === '2025' && selectedMonth === 'all') return '2025'
+    if (selectedYear === '2024' && selectedMonth === 'all') return '2024'
+    if (selectedYear !== 'all' && selectedMonth === 'all') return '1y'
+    if (selectedMonth !== 'all') return '1m'
+    return 'all'
+  }, [selectedYear, selectedMonth])
 
   const activeMonthlySales = reportMonthlyData.series
   const activeMonthRangeLabel =
-    reportPeriod === '2025' || reportPeriod === '2024'
-      ? `${reportPeriod} Report`
-      : reportMonthlyData.monthRangeLabel
+    selectedYear !== 'all' && selectedMonth === 'all'
+      ? `${selectedYear} Report`
+      : selectedYear !== 'all' && selectedMonth !== 'all'
+        ? `${selectedMonthLabel} ${selectedYear}`
+        : reportMonthlyData.monthRangeLabel
 
   const lowStockItems = useMemo(
     () => data.products.filter((p) => p.status === 'low_stock' || p.status === 'out_of_stock'),
@@ -533,7 +584,7 @@ export default function SuperAdminDashboard({
   const handleExport = async (format: 'pdf' | 'csv') => {
     if (exporting) return
     setExporting(format)
-    const res = await downloadReport({ org: 'all', format, period: reportPeriod })
+    const res = await downloadReport({ org: 'all', format, period: exportPeriod })
     setExporting(null)
     if (!res.ok) {
       if (res.unauthorized) return onUnauthorized()
@@ -768,41 +819,56 @@ export default function SuperAdminDashboard({
             Super Admin Dashboard
           </h1>
           <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filter by month"
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(e.target.value)}
+              className="px-3 py-2 rounded-xl text-xs font-medium outline-none"
+              style={{
+                background: 'var(--krahila-field)',
+                border: '1px solid rgba(23,32,51,0.08)',
+                color: 'var(--krahila-ink)',
+              }}
+            >
+              <option value="all">All Months</option>
+              {MONTH_OPTIONS.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter by year"
+              value={selectedYear}
+              onChange={(e) => setSelectedYear(e.target.value)}
+              className="px-3 py-2 rounded-xl text-xs font-medium outline-none"
+              style={{
+                background: 'var(--krahila-field)',
+                border: '1px solid rgba(23,32,51,0.08)',
+                color: 'var(--krahila-ink)',
+              }}
+            >
+              <option value="all">All Years</option>
+              {availableYears.map((y) => (
+                <option key={y} value={y}>
+                  {y}
+                </option>
+              ))}
+            </select>
             {view === 'overview' && (
-              <>
-                <select
-                  aria-label="Report period"
-                  value={reportPeriod}
-                  onChange={(e) => setReportPeriod(e.target.value as ReportPeriod)}
-                  className="px-3 py-2 rounded-xl text-xs font-medium outline-none"
-                  style={{
-                    background: 'var(--krahila-field)',
-                    border: '1px solid rgba(23,32,51,0.08)',
-                    color: 'var(--krahila-ink)',
-                  }}
-                >
-                  <option value="1m">This month</option>
-                  <option value="3m">Last 3 months</option>
-                  <option value="6m">Last 6 months</option>
-                  <option value="1y">This year</option>
-                  <option value="2025">2025</option>
-                  <option value="2024">2024</option>
-                  <option value="all">All time</option>
-                </select>
-                <button
-                  type="button"
-                  onClick={onOrganizations}
-                  className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium transition-all"
-                  style={{
-                    background: 'rgba(139,127,232,0.12)',
-                    color: '#5D46B4',
-                    border: '1px solid rgba(139,127,232,0.2)',
-                  }}
-                >
-                  <Building2 size={14} />
-                  Manage Organizations
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={onOrganizations}
+                className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium transition-all"
+                style={{
+                  background: 'rgba(139,127,232,0.12)',
+                  color: '#5D46B4',
+                  border: '1px solid rgba(139,127,232,0.2)',
+                }}
+              >
+                <Building2 size={14} />
+                Manage Organizations
+              </button>
             )}
             {view === 'reports' && (
               <>
