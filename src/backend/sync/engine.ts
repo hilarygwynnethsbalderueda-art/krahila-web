@@ -1056,6 +1056,14 @@ async function reconcileDeletedRecords(
                AND EXISTS (SELECT 1 FROM "transactions_items" ti WHERE ti.product_id = "products".id)`,
             [centralIds],
           )
+          await centralPool
+            .query(
+              `DELETE FROM "_products_v"
+               WHERE parent_id = ANY($1::uuid[])
+                 AND NOT EXISTS (SELECT 1 FROM "transactions_items" ti WHERE ti.product_id = "_products_v".parent_id)`,
+              [centralIds],
+            )
+            .catch(() => {})
           await centralPool.query(
             `DELETE FROM "products"
              WHERE id = ANY($1::uuid[])
@@ -1063,10 +1071,29 @@ async function reconcileDeletedRecords(
             [centralIds],
           )
         } else if (collectionSlug === 'customers') {
+          // Clear legacy Payload version rows that hold NOT NULL FK to customers
+          await centralPool
+            .query(`DELETE FROM "_transactions_v" WHERE "version_customer_id" = ANY($1::uuid[])`, [
+              centralIds,
+            ])
+            .catch(() => {})
+          await centralPool
+            .query(`DELETE FROM "_customers_v" WHERE "parent_id" = ANY($1::uuid[])`, [centralIds])
+            .catch(() => {})
           await centralPool.query(
             `DELETE FROM "customers"
              WHERE id = ANY($1::uuid[])
                AND NOT EXISTS (SELECT 1 FROM "transactions" t WHERE t.customer_id = "customers".id)`,
+            [centralIds],
+          )
+        } else if (collectionSlug === 'transactions') {
+          await centralPool
+            .query(`DELETE FROM "_transactions_v" WHERE "parent_id" = ANY($1::uuid[])`, [
+              centralIds,
+            ])
+            .catch(() => {})
+          await centralPool.query(
+            `DELETE FROM "transactions" WHERE id = ANY($1::uuid[])`,
             [centralIds],
           )
         } else {
@@ -1479,6 +1506,41 @@ export async function syncOrganization(
         },
         centralPool,
       )
+
+      // Clean up any orphaned unmapped customers for this org that have no transactions
+      if (centralPool && customerIdMap.size > 0) {
+        try {
+          const activeCustomerIds = [...customerIdMap.values()]
+          const orphanRes = await centralPool.query<{ id: string }>(
+            `SELECT c.id::text AS id
+             FROM "customers" c
+             WHERE c.organization_id = $1::uuid
+               AND NOT (c.id = ANY($2::uuid[]))
+               AND NOT EXISTS (SELECT 1 FROM "transactions" t WHERE t.customer_id = c.id)`,
+            [centralOrgId, activeCustomerIds],
+          )
+          if (orphanRes.rows.length > 0) {
+            const orphanIds = orphanRes.rows.map((r) => r.id)
+            await centralPool
+              .query(`DELETE FROM "_transactions_v" WHERE "version_customer_id" = ANY($1::uuid[])`, [
+                orphanIds,
+              ])
+              .catch(() => {})
+            await centralPool
+              .query(`DELETE FROM "_customers_v" WHERE "parent_id" = ANY($1::uuid[])`, [orphanIds])
+              .catch(() => {})
+            await centralPool.query(`DELETE FROM "customers" WHERE id = ANY($1::uuid[])`, [
+              orphanIds,
+            ])
+            counts.deleted += orphanIds.length
+          }
+        } catch (err) {
+          console.warn(
+            `[sync:${orgSlug}] orphan customer cleanup failed:`,
+            err instanceof Error ? err.message : err,
+          )
+        }
+      }
 
       const syncedAt = new Date().toISOString()
       const durationMs = Date.now() - startedAt
