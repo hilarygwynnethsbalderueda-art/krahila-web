@@ -18,6 +18,7 @@ import {
   CheckCircle2,
   Activity,
   UserCheck,
+  RefreshCw,
 } from 'lucide-react'
 import {
   XAxis,
@@ -120,6 +121,7 @@ export default function SuperAdminDashboard({
   const [selectedMonth, setSelectedMonth] = useState<string>('all')
   const [selectedYear, setSelectedYear] = useState<string>('all')
   const [exporting, setExporting] = useState<'pdf' | 'csv' | null>(null)
+  const [syncing, setSyncing] = useState(false)
   const [isPending, startTransition] = useTransition()
   const notifRef = useRef<HTMLDivElement>(null)
   const [listModal, setListModal] = useState<CombinedListKind | null>(null)
@@ -581,6 +583,37 @@ export default function SuperAdminDashboard({
     }
   }
 
+  const handleSyncNow = async () => {
+    if (syncing) return
+    setSyncing(true)
+    try {
+      const res = await fetch('/api/sync/refresh?force=true', {
+        method: 'POST',
+        credentials: 'same-origin',
+      })
+      if (res.status === 401) {
+        onUnauthorized()
+        return
+      }
+      if (!res.ok) {
+        onToast('error', 'Sync failed. Please try again.')
+        return
+      }
+      const json = (await res.json()) as { changed?: number }
+      onRefresh()
+      onToast(
+        'success',
+        (json.changed ?? 0) > 0
+          ? `Synced ${json.changed} updated record(s) from organization databases.`
+          : 'All organization databases are already up to date.',
+      )
+    } catch {
+      onToast('error', 'Could not reach sync service.')
+    } finally {
+      setSyncing(false)
+    }
+  }
+
   const handleExport = async (format: 'pdf' | 'csv') => {
     if (exporting) return
     setExporting(format)
@@ -855,6 +888,20 @@ export default function SuperAdminDashboard({
                 </option>
               ))}
             </select>
+            <button
+              type="button"
+              disabled={syncing}
+              onClick={handleSyncNow}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer disabled:opacity-60"
+              style={{
+                background: 'rgba(23,32,51,0.05)',
+                color: 'var(--krahila-ink)',
+                border: '1px solid rgba(23,32,51,0.08)',
+              }}
+            >
+              <RefreshCw size={13} className={syncing ? 'animate-spin' : ''} />
+              {syncing ? 'Syncing…' : 'Sync Now'}
+            </button>
             {view === 'overview' && (
               <button
                 type="button"

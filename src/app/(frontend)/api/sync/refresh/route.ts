@@ -9,7 +9,7 @@ import {
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
-const MIN_INTERVAL_MS = 45_000
+const MIN_INTERVAL_MS = 15_000
 
 const globalThrottle = globalThis as unknown as {
   __krahilaLastRefreshSyncAt?: number
@@ -37,8 +37,11 @@ export async function POST(request: Request) {
     )
   }
 
+  const url = new URL(request.url)
+  const force = url.searchParams.get('force') === 'true'
   const now = Date.now()
   if (
+    !force &&
     globalThrottle.__krahilaLastRefreshSyncAt &&
     now - globalThrottle.__krahilaLastRefreshSyncAt < MIN_INTERVAL_MS
   ) {

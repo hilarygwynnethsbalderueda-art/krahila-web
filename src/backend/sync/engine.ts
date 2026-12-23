@@ -391,6 +391,41 @@ async function loadOrgMappings(
   orgSlug: SyncOrgSlug,
 ): Promise<Map<string, SyncMappingDoc>> {
   const map = new Map<string, SyncMappingDoc>()
+  const pool = getCentralPgPool(payload)
+  if (pool) {
+    try {
+      const res = await pool.query<{
+        id: string
+        org_slug: string
+        collection_slug: SyncCollectionSlug
+        remote_id: string
+        central_id: string
+        remote_updated_at: string | null
+        last_synced_at: string | null
+      }>(
+        `SELECT id::text AS id, org_slug, collection_slug, remote_id, central_id, remote_updated_at, last_synced_at
+         FROM "sync_mappings"
+         WHERE org_slug = $1`,
+        [orgSlug],
+      )
+      for (const row of res.rows) {
+        const doc: SyncMappingDoc = {
+          id: row.id,
+          orgSlug: row.org_slug,
+          collectionSlug: row.collection_slug,
+          remoteId: row.remote_id,
+          centralId: row.central_id,
+          remoteUpdatedAt: row.remote_updated_at,
+          lastSyncedAt: row.last_synced_at,
+        }
+        map.set(`${doc.collectionSlug}:${doc.remoteId}`, doc)
+      }
+      return map
+    } catch {
+      // Fallback to Payload Local API below
+    }
+  }
+
   let page = 1
   while (true) {
     const res = await payload.find({
@@ -1650,12 +1685,7 @@ export async function syncAllOrganizations(options?: {
 }): Promise<OrgSyncResult[]> {
   const sources = getOrgSyncSources()
   const targets = options?.onlyConfigured ? sources.filter((s) => s.configured) : sources
-
-  const results: OrgSyncResult[] = []
-  for (const source of targets) {
-    results.push(await syncOrganization(source.orgSlug, options))
-  }
-  return results
+  return Promise.all(targets.map((source) => syncOrganization(source.orgSlug, options)))
 }
 
 const SYNCED_WEBHOOK_TABLES = new Set([
