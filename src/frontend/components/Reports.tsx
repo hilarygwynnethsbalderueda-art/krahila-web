@@ -432,14 +432,6 @@ export default function Reports({ data, config, onToast, onUnauthorized }: Props
               </div>
             </div>
           ))}
-          <div className="mt-4 p-3 rounded-xl" style={{ background: 'rgba(23,32,51,0.03)' }}>
-            <div className="text-xs" style={{ color: 'var(--krahila-muted)' }}>
-              Avg. Lifetime Value
-            </div>
-            <div className="font-mono text-lg font-semibold mt-0.5" style={{ color: config.accent }}>
-              {fmt(report.avgLifetimeValue)}
-            </div>
-          </div>
         </div>
 
         {/* Top products */}
