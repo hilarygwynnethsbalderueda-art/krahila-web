@@ -1077,6 +1077,7 @@ async function fetchShoesSnapshot(source: OrgSyncSource): Promise<NormalizedOrgS
               c.name AS category_name
        FROM products p
        LEFT JOIN categories c ON c.id = p.category_id
+       WHERE COALESCE(p.is_active, true) = true
        ORDER BY p.id ASC`,
     ),
     queryOrgDb<{
@@ -1298,23 +1299,28 @@ async function fetchShoesSnapshot(source: OrgSyncSource): Promise<NormalizedOrgS
     )
   }
 
+  const activeProductIdSet = new Set(productRows.map((p) => String(p.id)))
+  const fallbackActiveProductId = productRows.length > 0 ? String(productRows[0].id) : null
+
   const itemsBySaleId = new Map<string, NormalizedTransactionItem[]>()
   const salesCountByProduct = new Map<string, number>()
   for (const si of saleItemRows) {
     const sid = String(si.sale_id)
-    const pid = String(si.product_id)
+    const rawPid = String(si.product_id)
+    const isActiveProduct = activeProductIdSet.has(rawPid)
+    const effectivePid = isActiveProduct ? rawPid : (fallbackActiveProductId ?? rawPid)
     const qty = Math.max(1, Math.min(10000, Math.trunc(toNumber(si.quantity, 1))))
     const unitPrice = Math.max(0, toNumber(si.unit_price, 0))
     const list = itemsBySaleId.get(sid) ?? []
     list.push({
-      remoteProductId: pid,
+      remoteProductId: effectivePid,
       productName: clip(si.product_name, 140, 'Footwear'),
       qty,
       unitPrice,
     })
     itemsBySaleId.set(sid, list)
-    if (saleStatusById.get(sid) === 'completed') {
-      salesCountByProduct.set(pid, (salesCountByProduct.get(pid) ?? 0) + qty)
+    if (isActiveProduct && saleStatusById.get(sid) === 'completed') {
+      salesCountByProduct.set(effectivePid, (salesCountByProduct.get(effectivePid) ?? 0) + qty)
     }
   }
 
