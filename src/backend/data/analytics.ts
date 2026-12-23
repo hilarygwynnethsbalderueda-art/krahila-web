@@ -67,7 +67,7 @@ export function filterTransactionsByPeriod(
       Date.UTC(referenceDate.getUTCFullYear(), referenceDate.getUTCMonth() + 1, 0),
     )
     const endIso = endDate.toISOString().slice(0, 10)
-    return transactions.filter((t) => t.date >= '2024-01-01' && t.date <= endIso)
+    return transactions.filter((t) => Boolean(t.date) && t.date <= endIso)
   }
   if (/^\d{4}$/.test(period)) {
     return transactions.filter((t) => t.date >= `${period}-01-01` && t.date <= `${period}-12-31`)

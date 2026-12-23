@@ -112,7 +112,7 @@ export async function listTransactions(orgSlug?: string): Promise<Transaction[]>
     user,
     overrideAccess: false,
     depth: 0,
-    limit: 2000,
+    limit: 5000,
     sort: '-date',
     ...(targetOrg ? { where: { organization: { equals: targetOrg.docId } } } : {}),
   })
@@ -351,7 +351,7 @@ export async function getDashboardData(sessionUser?: SessionUser): Promise<Dashb
       user,
       overrideAccess: false,
       depth: 0,
-      limit: 2000,
+      limit: 5000,
       sort: '-date',
     }),
     payload.find({

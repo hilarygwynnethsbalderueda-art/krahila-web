@@ -503,12 +503,23 @@ export default function TransactionManagement({
                             >
                               SUMMARY
                             </p>
-                            {[
-                              { label: 'Subtotal', value: fmt(tx.subtotal) },
-                              { label: 'Tax (10%)', value: fmt(tx.tax) },
-                              { label: 'Total', value: fmt(tx.total) },
-                              { label: 'Payment', value: pmLabels[tx.paymentMethod] },
-                            ].map((r) => (
+                            {(() => {
+                              const adjustment = roundMoney(tx.total - tx.subtotal - tx.tax)
+                              return [
+                                { label: 'Subtotal', value: fmt(tx.subtotal) },
+                                ...(tx.tax > 0 ? [{ label: 'Tax', value: fmt(tx.tax) }] : []),
+                                ...(adjustment !== 0
+                                  ? [
+                                      {
+                                        label: adjustment > 0 ? 'Shipping / Fees' : 'Discount',
+                                        value: fmt(adjustment),
+                                      },
+                                    ]
+                                  : []),
+                                { label: 'Total', value: fmt(tx.total) },
+                                { label: 'Payment', value: pmLabels[tx.paymentMethod] },
+                              ]
+                            })().map((r) => (
                               <div key={r.label} className="flex justify-between text-xs">
                                 <span style={{ color: 'var(--krahila-muted)' }}>{r.label}</span>
                                 <span

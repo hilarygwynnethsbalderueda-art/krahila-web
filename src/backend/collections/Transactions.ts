@@ -112,6 +112,7 @@ function aggregateItemQty(items: RawItem[]): Map<string, number> {
 
 export const Transactions: CollectionConfig = {
   slug: 'transactions',
+  versions: false,
   admin: {
     useAsTitle: 'orderNumber',
     group: 'Krahila',
@@ -268,13 +269,36 @@ export const Transactions: CollectionConfig = {
         })
 
         subtotal = roundMoney(subtotal)
-        const tax = roundMoney(subtotal * TAX_RATE)
-        const total = roundMoney(subtotal + tax)
+        const preserveSyncedTotals =
+          skipSeedHooks &&
+          typeof data.total === 'number' &&
+          Number.isFinite(data.total) &&
+          data.total >= 0
+
+        const finalSubtotal =
+          preserveSyncedTotals &&
+          typeof data.subtotal === 'number' &&
+          Number.isFinite(data.subtotal) &&
+          data.subtotal >= 0
+            ? roundMoney(data.subtotal)
+            : subtotal
+        const finalTax =
+          preserveSyncedTotals &&
+          typeof data.tax === 'number' &&
+          Number.isFinite(data.tax) &&
+          data.tax >= 0
+            ? roundMoney(data.tax)
+            : preserveSyncedTotals
+              ? 0
+              : roundMoney(finalSubtotal * TAX_RATE)
+        const finalTotal = preserveSyncedTotals
+          ? roundMoney(data.total)
+          : roundMoney(finalSubtotal + finalTax)
 
         data.items = normalizedItems
-        data.subtotal = subtotal
-        data.tax = tax
-        data.total = total
+        data.subtotal = finalSubtotal
+        data.tax = finalTax
+        data.total = finalTotal
 
         if (!data.date) {
           data.date = originalDoc?.date || todayISODate()

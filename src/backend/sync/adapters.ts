@@ -58,6 +58,9 @@ export interface NormalizedTransaction {
   remoteCustomerId: string
   customerName: string
   items: NormalizedTransactionItem[]
+  subtotal: number
+  tax: number
+  total: number
   status: 'completed' | 'pending' | 'processing' | 'refunded' | 'cancelled'
   paymentMethod: 'credit_card' | 'debit_card' | 'cash' | 'bank_transfer'
   date: string
@@ -266,6 +269,9 @@ async function fetchCosmeticsSnapshot(source: OrgSyncSource): Promise<Normalized
         city: string | null
         province: string | null
         payment_method: string | null
+        subtotal: string | number | null
+        shipping: string | number | null
+        discount: string | number | null
         total: string | number | null
         status: string | null
         created_at: string | Date | null
@@ -274,7 +280,7 @@ async function fetchCosmeticsSnapshot(source: OrgSyncSource): Promise<Normalized
         orgSlug,
         connectionString,
         `SELECT id, order_no, user_id, full_name, mobile, email, city, province,
-                payment_method, total, status, created_at, updated_at
+                payment_method, subtotal, shipping, discount, total, status, created_at, updated_at
          FROM orders ORDER BY id ASC`,
       ),
       queryOrgDb<{
@@ -426,7 +432,11 @@ async function fetchCosmeticsSnapshot(source: OrgSyncSource): Promise<Normalized
     const email = normalizeEmail(o.email, `order-${oid}`, orgSlug)
     const txStatus = normalizeTxStatus(o.status)
     const txDate = toDateOnly(o.created_at)
-    const txTotal = Math.max(0, toNumber(o.total, 0))
+    const itemsSum =
+      Math.round(items.reduce((s, it) => s + it.unitPrice * it.qty, 0) * 100) / 100
+    const txSubtotal = Math.max(0, toNumber(o.subtotal, itemsSum))
+    const txTotal = Math.max(0, toNumber(o.total, txSubtotal))
+    const txTax = 0
 
     let cust = customerByEmail.get(email)
     if (!cust) {
@@ -468,6 +478,9 @@ async function fetchCosmeticsSnapshot(source: OrgSyncSource): Promise<Normalized
         remoteCustomerId: cust.remoteId,
         customerName: cust.name,
         items,
+        subtotal: txSubtotal,
+        tax: txTax,
+        total: txTotal,
         status: txStatus,
         paymentMethod: normalizePaymentMethod(o.payment_method),
         date: txDate,
@@ -646,7 +659,7 @@ async function fetchClothingSnapshot(source: OrgSyncSource): Promise<NormalizedO
       city: extractCityFromAddress(c.shipping_address),
       status: 'active',
       totalOrders: 0,
-      totalSpent: Math.max(0, toNumber(c.total_spend, 0)),
+      totalSpent: 0,
       joinedAt: toDateOnly(c.created_at),
       updatedAt: toIsoString(c.created_at),
     })
@@ -658,7 +671,9 @@ async function fetchClothingSnapshot(source: OrgSyncSource): Promise<NormalizedO
     const email = normalizeEmail(o.customer_email, `order-${oid}`, orgSlug)
     const txStatus = normalizeTxStatus(o.status)
     const txDate = toDateOnly(o.created_at)
-    const txTotal = Math.max(0, toNumber(o.total, 0))
+    const txSubtotal = Math.max(0, toNumber(o.subtotal, 0))
+    const txTax = Math.max(0, toNumber(o.tax, 0))
+    const txTotal = Math.max(0, toNumber(o.total, txSubtotal + txTax))
 
     let cust = customerByEmail.get(email)
     if (!cust) {
@@ -749,6 +764,9 @@ async function fetchClothingSnapshot(source: OrgSyncSource): Promise<NormalizedO
         remoteCustomerId: cust.remoteId,
         customerName: cust.name,
         items,
+        subtotal: txSubtotal,
+        tax: txTax,
+        total: txTotal,
         status: txStatus,
         paymentMethod: normalizePaymentMethod(o.payment_method),
         date: txDate,
@@ -933,14 +951,19 @@ async function fetchShoesSnapshot(source: OrgSyncSource): Promise<NormalizedOrgS
       customer_id: string | number | null
       sale_number: string
       sale_date: string | Date
+      subtotal: string | number | null
+      discount: string | number | null
+      shipping_total: string | number | null
       total_amount: string | number
       payment_method: string | null
+      payment_status: string | null
       sale_status: string | null
       created_at: string | Date | null
     }>(
       orgSlug,
       connectionString,
-      `SELECT id, customer_id, sale_number, sale_date, total_amount, payment_method, sale_status, created_at
+      `SELECT id, customer_id, sale_number, sale_date, subtotal, discount, shipping_total,
+              total_amount, payment_method, payment_status, sale_status, created_at
        FROM sales ORDER BY id ASC`,
     ),
     queryOrgDb<{
@@ -1014,9 +1037,26 @@ async function fetchShoesSnapshot(source: OrgSyncSource): Promise<NormalizedOrgS
   }
 
   // Group sale items & compute salesCount
+  const resolveShoesStatus = (
+    saleNumber: string,
+    saleStatus: string | null,
+    paymentStatus: string | null,
+  ): NormalizedTransaction['status'] => {
+    const normalized = normalizeTxStatus(saleStatus)
+    if (normalized !== 'pending') return normalized
+    const pay = String(paymentStatus ?? '').trim().toLowerCase()
+    if (pay === 'paid' || saleNumber.toUpperCase().startsWith('DEMO-')) {
+      return 'completed'
+    }
+    return 'pending'
+  }
+
   const saleStatusById = new Map<string, NormalizedTransaction['status']>()
   for (const s of saleRows) {
-    saleStatusById.set(String(s.id), normalizeTxStatus(s.sale_status))
+    saleStatusById.set(
+      String(s.id),
+      resolveShoesStatus(String(s.sale_number ?? ''), s.sale_status, s.payment_status),
+    )
   }
 
   const itemsBySaleId = new Map<string, NormalizedTransactionItem[]>()
@@ -1126,16 +1166,22 @@ async function fetchShoesSnapshot(source: OrgSyncSource): Promise<NormalizedOrgS
     }
   }
 
-  // Transactions from `sales`
+  // Transactions from `sales` (skip future-dated demo orders so they don't pollute live data)
+  const todayIso = new Date().toISOString().slice(0, 10)
   const transactions: NormalizedTransaction[] = []
   for (const s of saleRows) {
     const sid = String(s.id)
     const items = itemsBySaleId.get(sid) ?? []
     if (items.length === 0) continue
 
-    const txStatus = normalizeTxStatus(s.sale_status)
+    const txStatus = resolveShoesStatus(String(s.sale_number ?? ''), s.sale_status, s.payment_status)
     const txDate = toDateOnly(s.sale_date ?? s.created_at)
-    const txTotal = Math.max(0, toNumber(s.total_amount, 0))
+    if (txDate > todayIso) continue
+    const itemsSum =
+      Math.round(items.reduce((sum, it) => sum + it.unitPrice * it.qty, 0) * 100) / 100
+    const txSubtotal = Math.max(0, toNumber(s.subtotal, itemsSum))
+    const txTotal = Math.max(0, toNumber(s.total_amount, txSubtotal))
+    const txTax = 0
 
     let custRemoteId =
       s.customer_id !== null && s.customer_id !== undefined
@@ -1183,6 +1229,9 @@ async function fetchShoesSnapshot(source: OrgSyncSource): Promise<NormalizedOrgS
       remoteCustomerId: cust.remoteId,
       customerName: cust.name,
       items,
+      subtotal: txSubtotal,
+      tax: txTax,
+      total: txTotal,
       status: txStatus,
       paymentMethod: normalizePaymentMethod(s.payment_method),
       date: txDate,

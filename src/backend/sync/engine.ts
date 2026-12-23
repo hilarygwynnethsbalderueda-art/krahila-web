@@ -550,6 +550,9 @@ async function syncTransaction(
     customer: centralCustomerId,
     customerName: tx.customerName,
     items: normalizedItems,
+    subtotal: tx.subtotal,
+    tax: tx.tax,
+    total: tx.total,
     status: tx.status,
     paymentMethod: tx.paymentMethod,
     date: tx.date,
@@ -788,6 +791,7 @@ async function reconcileDeletedRecords(
   payload: Payload,
   mappings: Map<string, SyncMappingDoc>,
   activeIds: {
+    transactions: Set<string>
     products: Set<string>
     customers: Set<string>
     staff: Set<string>
@@ -797,9 +801,10 @@ async function reconcileDeletedRecords(
   let deletedCount = 0
 
   const checks: Array<{
-    collectionSlug: 'products' | 'customers' | 'staff-members' | 'suppliers'
+    collectionSlug: 'transactions' | 'products' | 'customers' | 'staff-members' | 'suppliers'
     active: Set<string>
   }> = [
+    { collectionSlug: 'transactions', active: activeIds.transactions },
     { collectionSlug: 'products', active: activeIds.products },
     { collectionSlug: 'customers', active: activeIds.customers },
     { collectionSlug: 'staff-members', active: activeIds.staff },
@@ -995,6 +1000,7 @@ export async function syncOrganization(
 
       // 7. Always reconcile deletes against the live remote snapshot
       counts.deleted = await reconcileDeletedRecords(payload, mappings, {
+        transactions: new Set(snapshot.transactions.map((t) => t.remoteId)),
         products: new Set(snapshot.products.map((p) => p.remoteId)),
         customers: new Set(snapshot.customers.map((c) => c.remoteId)),
         staff: new Set(snapshot.staff.map((s) => s.remoteId)),
