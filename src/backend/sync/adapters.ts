@@ -1172,12 +1172,13 @@ async function fetchShoesSnapshot(source: OrgSyncSource): Promise<NormalizedOrgS
       payment_method: string | null
       payment_status: string | null
       sale_status: string | null
+      notes: string | null
       created_at: string | Date | null
     }>(
       orgSlug,
       connectionString,
       `SELECT id, customer_id, sale_number, sale_date, subtotal, discount, shipping_total,
-              total_amount, payment_method, payment_status, sale_status, created_at
+              total_amount, payment_method, payment_status, sale_status, notes, created_at
        FROM sales ORDER BY id ASC`,
     ),
     queryOrgDb<{
@@ -1262,12 +1263,18 @@ async function fetchShoesSnapshot(source: OrgSyncSource): Promise<NormalizedOrgS
     saleNumber: string,
     saleStatus: string | null,
     paymentStatus: string | null,
+    notes: string | null,
     isReturned: boolean,
   ): NormalizedTransaction['status'] => {
     if (isReturned) return 'refunded'
     const normalized = normalizeTxStatus(saleStatus)
     if (normalized === 'cancelled' || normalized === 'refunded') return normalized
-    if (saleNumber.toUpperCase().startsWith('DEMO-')) {
+    const upperSaleNo = saleNumber.trim().toUpperCase()
+    const lowerNotes = String(notes ?? '').toLowerCase()
+    if (upperSaleNo.startsWith('KRA-DEMO-WEB-') || lowerNotes.includes('web reservation')) {
+      return 'pending'
+    }
+    if (upperSaleNo.startsWith('DEMO-')) {
       return 'completed'
     }
     const pay = String(paymentStatus ?? '').trim().toLowerCase()
@@ -1285,6 +1292,7 @@ async function fetchShoesSnapshot(source: OrgSyncSource): Promise<NormalizedOrgS
         String(s.sale_number ?? ''),
         s.sale_status,
         s.payment_status,
+        s.notes,
         returnedSaleIds.has(String(s.id)),
       ),
     )
@@ -1393,6 +1401,7 @@ async function fetchShoesSnapshot(source: OrgSyncSource): Promise<NormalizedOrgS
       String(s.sale_number ?? ''),
       s.sale_status,
       s.payment_status,
+      s.notes,
       returnedSaleIds.has(sid),
     )
     const txDate = toDateOnly(s.sale_date ?? s.created_at)
