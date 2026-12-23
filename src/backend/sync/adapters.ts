@@ -845,16 +845,43 @@ async function fetchClothingSnapshot(source: OrgSyncSource): Promise<NormalizedO
     }
   })
 
-  const channelSummary = new Map<string, { cnt: number; total: number }>()
+  const byPay = new Map<string, { cnt: number; total: number }>()
+  const byPrefix = new Map<string, { cnt: number; total: number }>()
+  const byMonth = new Map<string, { cnt: number; total: number }>()
+  let deliveredTotal = 0
   for (const o of orderRows) {
-    const k = `${o.channel ?? 'null'}:${o.status ?? 'null'}`
-    const prev = channelSummary.get(k) ?? { cnt: 0, total: 0 }
-    prev.cnt += 1
-    prev.total = Math.round((prev.total + toNumber(o.total, 0)) * 100) / 100
-    channelSummary.set(k, prev)
+    if (normalizeTxStatus(o.status) !== 'completed') continue
+    const tot = toNumber(o.total, 0)
+    deliveredTotal = Math.round((deliveredTotal + tot) * 100) / 100
+    const pm = String(o.payment_method ?? 'null')
+    const pPrev = byPay.get(pm) ?? { cnt: 0, total: 0 }
+    pPrev.cnt += 1
+    pPrev.total = Math.round((pPrev.total + tot) * 100) / 100
+    byPay.set(pm, pPrev)
+
+    const pfx = String(o.id ?? '').replace(/\d+.*$/, '') || 'OTHER'
+    const xPrev = byPrefix.get(pfx) ?? { cnt: 0, total: 0 }
+    xPrev.cnt += 1
+    xPrev.total = Math.round((xPrev.total + tot) * 100) / 100
+    byPrefix.set(pfx, xPrev)
+
+    const ym = toDateOnly(o.created_at).slice(0, 7)
+    const mPrev = byMonth.get(ym) ?? { cnt: 0, total: 0 }
+    mPrev.cnt += 1
+    mPrev.total = Math.round((mPrev.total + tot) * 100) / 100
+    byMonth.set(ym, mPrev)
   }
+  const custSpendSum = Math.round(
+    customerRows.reduce((s, c) => s + toNumber(c.total_spend, 0), 0) * 100,
+  ) / 100
+  const recentMonths = Object.fromEntries(
+    [...byMonth.entries()].sort((a, b) => a[0].localeCompare(b[0])).slice(-6),
+  )
+  const oldestMonths = Object.fromEntries(
+    [...byMonth.entries()].sort((a, b) => a[0].localeCompare(b[0])).slice(0, 4),
+  )
   console.info(
-    `[sync:clothing] breakdown: ${JSON.stringify(Object.fromEntries(channelSummary))}`,
+    `[sync:clothing] deliveredTotal=${deliveredTotal}, custSpendSum=${custSpendSum}, byPay=${JSON.stringify(Object.fromEntries(byPay))}, byPrefix=${JSON.stringify(Object.fromEntries(byPrefix))}, oldest=${JSON.stringify(oldestMonths)}, recent=${JSON.stringify(recentMonths)}`,
   )
 
   return {
