@@ -627,12 +627,13 @@ async function fetchClothingSnapshot(source: OrgSyncSource): Promise<NormalizedO
       total: string | number
       payment_method: string | null
       status: string | null
+      channel: string | null
       created_at: string | Date | null
     }>(
       orgSlug,
       connectionString,
       `SELECT id, customer_name, customer_email, shipping_address, phone, items,
-              subtotal, tax, total, payment_method, status, created_at
+              subtotal, tax, total, payment_method, status, channel, created_at
        FROM orders ORDER BY created_at ASC`,
     ),
     queryOrgDb<{
@@ -843,6 +844,18 @@ async function fetchClothingSnapshot(source: OrgSyncSource): Promise<NormalizedO
       updatedAt: toIsoString(s.updated_at ?? s.created_at),
     }
   })
+
+  const channelSummary = new Map<string, { cnt: number; total: number }>()
+  for (const o of orderRows) {
+    const k = `${o.channel ?? 'null'}:${o.status ?? 'null'}`
+    const prev = channelSummary.get(k) ?? { cnt: 0, total: 0 }
+    prev.cnt += 1
+    prev.total = Math.round((prev.total + toNumber(o.total, 0)) * 100) / 100
+    channelSummary.set(k, prev)
+  }
+  console.info(
+    `[sync:clothing] breakdown: ${JSON.stringify(Object.fromEntries(channelSummary))}`,
+  )
 
   return {
     orgSlug,

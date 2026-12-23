@@ -95,8 +95,15 @@ interface PgPoolLike {
 }
 
 function getCentralPgPool(payload: Payload): PgPoolLike | null {
-  const db = payload.db as unknown as { pool?: PgPoolLike }
-  return db?.pool && typeof db.pool.query === 'function' ? db.pool : null
+  const db = payload.db as unknown as {
+    pool?: PgPoolLike
+    drizzle?: { $client?: PgPoolLike }
+  }
+  if (db?.pool && typeof db.pool.query === 'function') return db.pool
+  if (db?.drizzle?.$client && typeof db.drizzle.$client.query === 'function') {
+    return db.drizzle.$client
+  }
+  return null
 }
 
 async function bulkUpdateMappedProducts(
@@ -1223,7 +1230,8 @@ export async function syncOrganization(
               fallbackProducts.push(item.prod)
             }
           }
-        } catch {
+        } catch (err) {
+          console.warn(`[sync:${orgSlug}] bulkUpdateMappedProducts failed:`, err instanceof Error ? err.message : err)
           for (const item of pendingProductBulk) fallbackProducts.push(item.prod)
         }
       }
@@ -1289,7 +1297,8 @@ export async function syncOrganization(
               fallbackCustomers.push(item.cust)
             }
           }
-        } catch {
+        } catch (err) {
+          console.warn(`[sync:${orgSlug}] bulkUpdateMappedCustomers failed:`, err instanceof Error ? err.message : err)
           for (const item of pendingCustomerBulk) fallbackCustomers.push(item.cust)
         }
       }
@@ -1371,7 +1380,8 @@ export async function syncOrganization(
               fallbackTx.push(item.tx)
             }
           }
-        } catch {
+        } catch (err) {
+          console.warn(`[sync:${orgSlug}] bulkUpdateMappedTransactions failed:`, err instanceof Error ? err.message : err)
           for (const item of pendingTxBulk) fallbackTx.push(item.tx)
         }
       }
@@ -1413,6 +1423,9 @@ export async function syncOrganization(
 
       const syncedAt = new Date().toISOString()
       const durationMs = Date.now() - startedAt
+      console.info(
+        `[sync:${orgSlug}] done in ${durationMs}ms (pool=${Boolean(centralPool)}): products=${counts.products}/${snapshot.products.length}, customers=${counts.customers}/${snapshot.customers.length}, tx=${counts.transactions}/${snapshot.transactions.length}, deleted=${counts.deleted}`,
+      )
 
       await updateSyncState(payload, state.id, {
         lastStatus: 'success',
