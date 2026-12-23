@@ -688,9 +688,10 @@ async function fetchClothingSnapshot(source: OrgSyncSource): Promise<NormalizedO
   }
 
   const customerByEmail = new Map<string, NormalizedCustomer>()
+  const customerByName = new Map<string, NormalizedCustomer>()
   for (const c of customerRows) {
     const email = normalizeEmail(c.email, `cust-${c.id}`, orgSlug)
-    customerByEmail.set(email, {
+    const custObj: NormalizedCustomer = {
       remoteId: makeRemoteKey('c', email),
       customerCode: clip(c.id, 40),
       name: clip(c.name, 120, email.split('@')[0]),
@@ -702,8 +703,17 @@ async function fetchClothingSnapshot(source: OrgSyncSource): Promise<NormalizedO
       totalSpent: 0,
       joinedAt: toDateOnly(c.created_at),
       updatedAt: toIsoString(c.created_at),
-    })
+    }
+    customerByEmail.set(email, custObj)
+    const nameKey = custObj.name.trim().toLowerCase()
+    if (nameKey && !customerByName.has(nameKey)) {
+      customerByName.set(nameKey, custObj)
+    }
   }
+
+  const fallbackOrderCustomer = customerByEmail.values().next().value as
+    | NormalizedCustomer
+    | undefined
 
   const transactions: NormalizedTransaction[] = []
   for (const o of orderRows) {
@@ -715,7 +725,11 @@ async function fetchClothingSnapshot(source: OrgSyncSource): Promise<NormalizedO
     const txTax = Math.max(0, toNumber(o.tax, 0))
     const txTotal = Math.max(0, toNumber(o.total, txSubtotal + txTax))
 
-    let cust = customerByEmail.get(email)
+    const orderNameKey = clip(o.customer_name, 120, '').trim().toLowerCase()
+    let cust =
+      customerByEmail.get(email) ??
+      (orderNameKey ? customerByName.get(orderNameKey) : undefined) ??
+      fallbackOrderCustomer
     if (!cust) {
       cust = {
         remoteId: makeRemoteKey('c', email),

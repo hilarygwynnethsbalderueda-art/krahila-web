@@ -1018,25 +1018,79 @@ async function reconcileDeletedRecords(
     staff: Set<string>
     suppliers: Set<string>
   },
+  centralPool?: PgPoolLike | null,
 ): Promise<number> {
   let deletedCount = 0
 
   const checks: Array<{
     collectionSlug: 'transactions' | 'products' | 'customers' | 'staff-members' | 'suppliers'
+    tableName: string
     active: Set<string>
   }> = [
-    { collectionSlug: 'transactions', active: activeIds.transactions },
-    { collectionSlug: 'products', active: activeIds.products },
-    { collectionSlug: 'customers', active: activeIds.customers },
-    { collectionSlug: 'staff-members', active: activeIds.staff },
-    { collectionSlug: 'suppliers', active: activeIds.suppliers },
+    { collectionSlug: 'transactions', tableName: 'transactions', active: activeIds.transactions },
+    { collectionSlug: 'products', tableName: 'products', active: activeIds.products },
+    { collectionSlug: 'customers', tableName: 'customers', active: activeIds.customers },
+    { collectionSlug: 'staff-members', tableName: 'staff_members', active: activeIds.staff },
+    { collectionSlug: 'suppliers', tableName: 'suppliers', active: activeIds.suppliers },
   ]
 
-  for (const { collectionSlug, active } of checks) {
-    for (const [key, doc] of [...mappings.entries()]) {
+  for (const { collectionSlug, tableName, active } of checks) {
+    const stale: Array<{ key: string; doc: SyncMappingDoc }> = []
+    for (const [key, doc] of mappings.entries()) {
       if (doc.collectionSlug !== collectionSlug) continue
       if (active.has(doc.remoteId)) continue
+      stale.push({ key, doc })
+    }
+    if (stale.length === 0) continue
 
+    // Fast bulk SQL path for Postgres
+    if (centralPool) {
+      try {
+        const centralIds = stale.map((s) => s.doc.centralId)
+        const mappingIds = stale.map((s) => s.doc.id)
+        if (collectionSlug === 'products') {
+          // Only delete products with no transaction items; mark referenced ones discontinued
+          await centralPool.query(
+            `UPDATE "products" SET "status" = 'discontinued', "updated_at" = NOW()
+             WHERE id = ANY($1::uuid[])
+               AND EXISTS (SELECT 1 FROM "transactions_items" ti WHERE ti.product_id = "products".id)`,
+            [centralIds],
+          )
+          await centralPool.query(
+            `DELETE FROM "products"
+             WHERE id = ANY($1::uuid[])
+               AND NOT EXISTS (SELECT 1 FROM "transactions_items" ti WHERE ti.product_id = "products".id)`,
+            [centralIds],
+          )
+        } else if (collectionSlug === 'customers') {
+          await centralPool.query(
+            `DELETE FROM "customers"
+             WHERE id = ANY($1::uuid[])
+               AND NOT EXISTS (SELECT 1 FROM "transactions" t WHERE t.customer_id = "customers".id)`,
+            [centralIds],
+          )
+        } else {
+          await centralPool.query(
+            `DELETE FROM "${tableName}" WHERE id = ANY($1::uuid[])`,
+            [centralIds],
+          )
+        }
+        await centralPool.query(
+          `DELETE FROM "sync_mappings" WHERE id = ANY($1::uuid[])`,
+          [mappingIds],
+        )
+        for (const s of stale) mappings.delete(s.key)
+        deletedCount += stale.length
+        continue
+      } catch (err) {
+        console.warn(
+          `[sync] bulk reconcile ${collectionSlug} failed, falling back:`,
+          err instanceof Error ? err.message : err,
+        )
+      }
+    }
+
+    for (const { key, doc } of stale) {
       let handled = false
       try {
         await payload.delete({
@@ -1413,18 +1467,23 @@ export async function syncOrganization(
       }
 
       // 7. Always reconcile deletes against the live remote snapshot
-      counts.deleted = await reconcileDeletedRecords(payload, mappings, {
-        transactions: new Set(snapshot.transactions.map((t) => t.remoteId)),
-        products: new Set(snapshot.products.map((p) => p.remoteId)),
-        customers: new Set(snapshot.customers.map((c) => c.remoteId)),
-        staff: new Set(snapshot.staff.map((s) => s.remoteId)),
-        suppliers: new Set(snapshot.suppliers.map((s) => s.remoteId)),
-      })
+      counts.deleted = await reconcileDeletedRecords(
+        payload,
+        mappings,
+        {
+          transactions: new Set(snapshot.transactions.map((t) => t.remoteId)),
+          products: new Set(snapshot.products.map((p) => p.remoteId)),
+          customers: new Set(snapshot.customers.map((c) => c.remoteId)),
+          staff: new Set(snapshot.staff.map((s) => s.remoteId)),
+          suppliers: new Set(snapshot.suppliers.map((s) => s.remoteId)),
+        },
+        centralPool,
+      )
 
       const syncedAt = new Date().toISOString()
       const durationMs = Date.now() - startedAt
       console.info(
-        `[sync:${orgSlug}] done in ${durationMs}ms (pool=${Boolean(centralPool)}): products=${counts.products}/${snapshot.products.length}, customers=${counts.customers}/${snapshot.customers.length}, tx=${counts.transactions}/${snapshot.transactions.length}, deleted=${counts.deleted}`,
+        `[sync:${orgSlug}] done in ${durationMs}ms (pool=${Boolean(centralPool)}): products=${counts.products}/${snapshot.products.length}, customers=${counts.customers}/${snapshot.customers.length} (fallback=${fallbackCustomers.length}), tx=${counts.transactions}/${snapshot.transactions.length} (fallback=${fallbackTx.length}), deleted=${counts.deleted}`,
       )
 
       await updateSyncState(payload, state.id, {
