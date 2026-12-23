@@ -5,6 +5,7 @@ import { deriveProductStatus, extractRelationId } from '@shared/krahila-domain'
 
 export const Products: CollectionConfig = {
   slug: 'products',
+  versions: false,
   admin: {
     useAsTitle: 'name',
     group: 'Krahila',

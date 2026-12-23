@@ -5,6 +5,7 @@ const isCmsAdmin: Access = ({ req }) => req.user?.collection === 'admins'
 
 export const Users: CollectionConfig = {
   slug: 'users',
+  versions: false,
   admin: {
     useAsTitle: 'email',
     group: 'Krahila',

@@ -3,6 +3,7 @@ import { isCmsAdmin } from '@backend/lib/collection-access'
 
 export const SyncMappings: CollectionConfig = {
   slug: 'sync-mappings',
+  versions: false,
   admin: {
     useAsTitle: 'remoteId',
     group: 'Krahila',

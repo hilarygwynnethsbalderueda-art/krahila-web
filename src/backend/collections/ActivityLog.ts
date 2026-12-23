@@ -3,6 +3,7 @@ import { isOwnerOrAdmin } from '@backend/lib/collection-access'
 
 export const ActivityLog: CollectionConfig = {
   slug: 'activity-log',
+  versions: false,
   admin: {
     useAsTitle: 'summary',
     group: 'Krahila',

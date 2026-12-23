@@ -3,6 +3,7 @@ import { allowServerWriteOnly } from '@backend/lib/collection-access'
 
 export const AppSettings: CollectionConfig = {
   slug: 'app-settings',
+  versions: false,
   admin: {
     useAsTitle: 'id',
     group: 'Krahila',

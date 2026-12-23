@@ -4,6 +4,7 @@ import { createFolderField, createTagField } from 'payload'
 
 export const Media: CollectionConfig = {
   slug: 'media',
+  versions: false,
   access: {
     read: () => true,
   },

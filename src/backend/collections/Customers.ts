@@ -7,6 +7,7 @@ const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 export const Customers: CollectionConfig = {
   slug: 'customers',
+  versions: false,
   admin: {
     useAsTitle: 'name',
     group: 'Krahila',

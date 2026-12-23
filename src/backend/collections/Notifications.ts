@@ -3,6 +3,7 @@ import { isOwnerOrAdmin } from '@backend/lib/collection-access'
 
 export const Notifications: CollectionConfig = {
   slug: 'notifications',
+  versions: false,
   admin: {
     useAsTitle: 'message',
     group: 'Krahila',

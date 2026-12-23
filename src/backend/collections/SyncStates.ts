@@ -3,6 +3,7 @@ import { isCmsAdmin, isOwnerOrAdmin } from '@backend/lib/collection-access'
 
 export const SyncStates: CollectionConfig = {
   slug: 'sync-states',
+  versions: false,
   admin: {
     useAsTitle: 'orgSlug',
     group: 'Krahila',

@@ -5,6 +5,7 @@ import { hexToRgba } from '@shared/krahila-domain'
 
 export const Organizations: CollectionConfig = {
   slug: 'organizations',
+  versions: false,
   admin: {
     useAsTitle: 'name',
     group: 'Krahila',
